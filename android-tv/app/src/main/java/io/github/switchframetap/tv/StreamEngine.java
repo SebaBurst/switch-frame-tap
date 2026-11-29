@@ -113,7 +113,10 @@ final class StreamEngine {
                     source = connected;
                     if (stopped) break;
                     keyWanted = true;
-                    VideoQueue queue = new VideoQueue();
+                    VideoQueue queue = new VideoQueue(!usb);
+                    long previousArrival = 0;
+                    double meanInterval = 0, jitter = 0;
+                    stats.networkJitterMs = 0; stats.videoQueueDepth = 0;
                     a = new AudioPump(stats, stableAudio); audio = a; a.mute(muted); a.start();
                     video = new VideoDecoder(surface, queue, stats, this::status); decoder = video; video.start();
                     if (stopped) break;
@@ -145,7 +148,18 @@ final class StreamEngine {
                         else {
                             receivedVideo = true;
                             stats.received++; stats.lastVideoNs = packet.receivedNs;
+                            if (previousArrival != 0) {
+                                double interval = (packet.receivedNs - previousArrival) / 1_000_000.0;
+                                if (interval > 0 && interval < 250) {
+                                    if (meanInterval == 0) meanInterval = interval;
+                                    jitter += (Math.abs(interval - meanInterval) - jitter) / 16.0;
+                                    meanInterval += (interval - meanInterval) / 16.0;
+                                    stats.networkJitterMs = jitter;
+                                } else { meanInterval = 0; jitter = 0; }
+                            }
+                            previousArrival = packet.receivedNs;
                             queue.offer(packet);
+                            stats.videoQueueDepth = queue.depth();
                             if (packet.receivedNs - keyAskedNs > 300_000_000L && queue.takeKeyRequest()) {
                                 keyWanted = true; keyAskedNs = packet.receivedNs;   // v0.7.18: with the recording's size request, retried
                             }
