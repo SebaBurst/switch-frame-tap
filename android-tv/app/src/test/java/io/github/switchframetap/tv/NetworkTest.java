@@ -61,9 +61,9 @@ public final class NetworkTest {
         System.out.println("PASS: close cancels socket read");
         VideoQueue network = new VideoQueue(true);
         long now = System.nanoTime();
-        for(int i=0;i<8;i++) network.offer(new SftProtocol.Packet(i==0?1:0,1280,720,i,0,new byte[]{1},now+i*16_000_000L));
+        for(int i=0;i<8;i++) network.offer(new SftProtocol.Packet(i==0?SftProtocol.VIDEO|SftProtocol.KEY:SftProtocol.VIDEO,1280,720,i,0,new byte[]{1},now+i*16_000_000L));
         check(network.depth()==8,"network queue tolerates a short burst");
-        network.offer(new SftProtocol.Packet(0,1280,720,9,0,new byte[]{1},now+130_000_000L));
+        network.offer(new SftProtocol.Packet(SftProtocol.VIDEO,1280,720,9,0,new byte[]{1},now+130_000_000L));
         check(network.depth()==0 && network.takeKeyRequest(),"sequence gap requests IDR");
         System.out.println("PASS: network burst tolerance and gap recovery");
     }
