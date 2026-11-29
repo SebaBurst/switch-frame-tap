@@ -53,6 +53,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private FrameLayout root, home, drawer;
     private View scrim;
     private SurfaceView picture;
+    private LiteRenderer enhancement;
+    private Surface enhancedInput;
+    private boolean enhance;
+    private int sharpness;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
     private EditText ip;
@@ -111,6 +115,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mute = prefs.getBoolean("mute", false);
         stable = prefs.getBoolean("stable_audio", false);
         stats = prefs.getBoolean("stats", false);
+        enhance = prefs.getBoolean("lite_hd", tvDefault());
+        sharpness = Math.max(0, Math.min(60, prefs.getInt("lite_sharpness", 25)));
         requested = prefs.getBoolean("auto", false);   // connect again if it was connected last time
         pad = new PadInput(this, handler, new PadInput.Host() {
             @Override public StreamEngine engine() { return engine; }
@@ -159,6 +165,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /* ---- the home screen ---------------------------------------------------- */
+
+    private boolean tvDefault() {
+        UiModeManager mode = (UiModeManager)getSystemService(UI_MODE_SERVICE);
+        return mode != null && mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
+    }
 
     private void buildHome() {
         home = new FrameLayout(this); home.setBackgroundColor(Ui.BG);
@@ -342,6 +353,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
 
         section(body, "DISPLAY");
+        toggleRow(body, "Lite HD (experimental)", "GPU scaling and adaptive sharpening. Reconnects when changed.", enhance, value -> {
+            enhance = value; prefs.edit().putBoolean("lite_hd", value).apply();
+            stopEngine(); releaseEnhancement(); startEngine();
+        });
+        stepperRow(body, "Lite HD sharpness", "0 is natural; higher values accentuate fine details", 0, 60, 5, sharpness, value -> {
+            sharpness = value; prefs.edit().putInt("lite_sharpness", value).apply();
+            if (enhancement != null) enhancement.sharpness(value);
+        });
         statsToggle = toggleRow(body, "Stats overlay", "Frame rates, bitrate, decoder and sound", stats, value -> {
             stats = value; prefs.edit().putBoolean("stats", value).apply();
             hud.setVisibility(value && engine != null ? View.VISIBLE : View.GONE);
@@ -470,6 +489,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void copyPicture() {
         if (Build.VERSION.SDK_INT < 24 || engine == null) return;
         int w = engine.stats.width, h = engine.stats.height;
+        if (enhancedInput != null && w >= 16 && h >= 16) { w = 1920; h = Math.round(1920f * engine.stats.height / engine.stats.width); }
         if (w < 16 || h < 16) return;
         final Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         try {
@@ -609,6 +629,22 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     private void startEngine() {
         if (!requested || !resumed || !surfaceReady || engine != null) return;
+        if (enhance && enhancedInput == null) {
+            if (enhancement == null) {
+                final LiteRenderer renderer = new LiteRenderer(picture.getHolder().getSurface(), sharpness);
+                enhancement = renderer;
+                renderer.start((input, error) -> handler.post(() -> {
+                    if (enhancement != renderer) return;
+                    if (error != null) {
+                        releaseEnhancement(); enhance = false;
+                        prefs.edit().putBoolean("lite_hd", false).apply();
+                        toast("Lite HD unavailable; using original video");
+                    } else enhancedInput = input;
+                    startEngine();
+                }));
+            }
+            return;
+        }
         final int serial = ++focusSerial;
         audioFocus = value -> {
             if (serial != focusSerial) return; // ignore delayed callbacks from a previous connection
@@ -648,7 +684,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 });
             }
         };
-        engine = new StreamEngine(this, picture.getHolder().getSurface(), usbMode, prefs.getString("ip", ""),
+        engine = new StreamEngine(this, enhancedInput != null ? enhancedInput : picture.getHolder().getSurface(), usbMode, prefs.getString("ip", ""),
                 prefs.getString("last_ip", ""), stable, mute || !focusGranted, listener);
         engine.oneFileRecording(prefs.getBoolean("one_file_recording", false));
         identity[0] = engine; sampledNs = System.nanoTime();
@@ -749,6 +785,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (fitH > root.getHeight()) { fitH = root.getHeight(); fitW = (int)(fitH * ratio); }
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)picture.getLayoutParams();
         if (lp.width != fitW || lp.height != fitH) { lp.width = fitW; lp.height = fitH; picture.setLayoutParams(lp); }
+        if (enhancement != null && engine != null) enhancement.sourceSize(w, h);
     }
 
     /* ---- keys and lifecycle ------------------------------------------------- */
@@ -960,10 +997,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     @Override protected void onResume() { super.onResume(); resumed = true; immersive(); pad.attach(); startEngine(); padSync(); }
     @Override protected void onPause() { resumed = false; pad.detach(); stopEngine(); super.onPause(); }
-    @Override protected void onDestroy() { handler.removeCallbacksAndMessages(null); unregisterReceiver(permissionReceiver); updater.release(); super.onDestroy(); }
+    @Override protected void onDestroy() { handler.removeCallbacksAndMessages(null); unregisterReceiver(permissionReceiver); updater.release(); releaseEnhancement(); super.onDestroy(); }
     @Override public void surfaceCreated(SurfaceHolder holder) { surfaceReady = true; startEngine(); }
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) { surfaceReady = false; stopEngine(); }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) { surfaceReady = false; stopEngine(); releaseEnhancement(); }
+    private void releaseEnhancement() {
+        LiteRenderer old = enhancement; enhancement = null; enhancedInput = null;
+        if (old != null) old.close();
+    }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if (focus) immersive(); padSync(); }
     private void immersive() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY

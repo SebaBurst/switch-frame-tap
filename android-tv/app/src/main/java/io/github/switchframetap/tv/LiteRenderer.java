@@ -1,0 +1,152 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+package io.github.switchframetap.tv;
+
+import android.graphics.SurfaceTexture;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Surface;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+
+/** Optional GPU-only, single-pass spatial sharpening. No CPU frame copies.
+ *  EGL owns the window; MediaCodec owns the producer side of the input Surface. */
+final class LiteRenderer {
+    interface Ready { void accept(Surface input, String error); }
+    private final Surface window;
+    private final HandlerThread thread = new HandlerThread("sft-lite-gl");
+    private Handler handler;
+    private volatile boolean closed;
+    private volatile float strength;
+    private volatile int sourceWidth = 1280, sourceHeight = 720;
+    private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
+    private EGLContext context = EGL14.EGL_NO_CONTEXT;
+    private EGLSurface output = EGL14.EGL_NO_SURFACE;
+    private SurfaceTexture texture;
+    private Surface input;
+    private int tex, program;
+    private final float[] matrix = new float[16];
+    private final int[] size = new int[1];
+    private final FloatBuffer vertices = ByteBuffer.allocateDirect(64)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer();
+    private static final String VS =
+            "attribute vec2 aPos; attribute vec2 aUV; varying vec2 uv; uniform mat4 transform;" +
+            "void main(){gl_Position=vec4(aPos,0.,1.);uv=(transform*vec4(aUV,0.,1.)).xy;}";
+    // Clamp the detail correction by local contrast to avoid ringing and clipped highlights.
+    // This is a lightweight adaptive unsharp filter, not an implementation of FSR.
+    private static final String FS =
+            "#extension GL_OES_EGL_image_external : require\n" +
+            "precision mediump float; varying vec2 uv; uniform samplerExternalOES frame;" +
+            "uniform vec2 pixel; uniform float strength;" +
+            "void main(){vec3 c=texture2D(frame,uv).rgb;" +
+            "vec3 a=texture2D(frame,uv+vec2(pixel.x,0.)).rgb;" +
+            "vec3 b=texture2D(frame,uv-vec2(pixel.x,0.)).rgb;" +
+            "vec3 d=texture2D(frame,uv+vec2(0.,pixel.y)).rgb;" +
+            "vec3 e=texture2D(frame,uv-vec2(0.,pixel.y)).rgb;" +
+            "vec3 lo=min(c,min(min(a,b),min(d,e)));vec3 hi=max(c,max(max(a,b),max(d,e)));" +
+            "vec3 detail=c-(a+b+d+e)*.25;" +
+            "vec3 correction=clamp(detail,-(hi-lo)*.25,(hi-lo)*.25);" +
+            "gl_FragColor=vec4(clamp(c+strength*correction,0.,1.),1.);}";
+    LiteRenderer(Surface window, int sharpness) {
+        this.window = window; sharpness(sharpness);
+        vertices.put(new float[]{-1,-1,0,0, 1,-1,1,0, -1,1,0,1, 1,1,1,1}).position(0);
+    }
+    void sharpness(int value) { strength = Math.max(0, Math.min(60, value)) / 30f; }
+    void sourceSize(int w, int h) { if (w >= 16 && h >= 16) { sourceWidth = w; sourceHeight = h; } }
+    void start(Ready ready) {
+        thread.start(); handler = new Handler(thread.getLooper());
+        handler.post(() -> {
+            if (closed) return;
+            try { init(); if (!closed) ready.accept(input, null); }
+            catch (RuntimeException e) { cleanup(); if (!closed) ready.accept(null, e.toString()); }
+        });
+    }
+    private static void require(boolean ok, String error) {
+        if (!ok) throw new IllegalStateException(error);
+    }
+    private void init() {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        require(display != EGL14.EGL_NO_DISPLAY, "EGL display");
+        int[] version = new int[2];
+        require(EGL14.eglInitialize(display, version, 0, version, 1), "EGL initialize");
+        int[] attrs = {EGL14.EGL_RENDERABLE_TYPE,EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT,EGL14.EGL_RED_SIZE,8,
+                EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_NONE};
+        EGLConfig[] configs = new EGLConfig[1];
+        require(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, size, 0) && size[0] > 0, "EGL config");
+        context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
+                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION,2,EGL14.EGL_NONE},0);
+        require(context != EGL14.EGL_NO_CONTEXT, "EGL context");
+        output = EGL14.eglCreateWindowSurface(display, configs[0], window, new int[]{EGL14.EGL_NONE},0);
+        require(output != EGL14.EGL_NO_SURFACE, "EGL window");
+        require(EGL14.eglMakeCurrent(display, output, output, context), "EGL current");
+        EGL14.eglSwapInterval(display, 1);
+        int vs = shader(GLES20.GL_VERTEX_SHADER, VS), fs = shader(GLES20.GL_FRAGMENT_SHADER, FS);
+        program = GLES20.glCreateProgram();
+        GLES20.glAttachShader(program, vs); GLES20.glAttachShader(program, fs);
+        GLES20.glLinkProgram(program);
+        GLES20.glDeleteShader(vs); GLES20.glDeleteShader(fs);
+        GLES20.glGetProgramiv(program,GLES20.GL_LINK_STATUS,size,0);
+        require(size[0] != 0, GLES20.glGetProgramInfoLog(program));
+        GLES20.glGenTextures(1,size,0); tex = size[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE);
+        texture = new SurfaceTexture(tex);
+        input = new Surface(texture);
+        texture.setOnFrameAvailableListener(t -> {
+            if (!closed) {
+                try { draw(); }
+                catch (RuntimeException error) { android.util.Log.e("SFT-TV","Lite HD render",error); }
+            }
+        }, handler);
+    }
+    private int shader(int kind,String text) {
+        int id=GLES20.glCreateShader(kind); GLES20.glShaderSource(id,text); GLES20.glCompileShader(id);
+        GLES20.glGetShaderiv(id,GLES20.GL_COMPILE_STATUS,size,0);
+        if(size[0]==0){String log=GLES20.glGetShaderInfoLog(id); GLES20.glDeleteShader(id); throw new IllegalStateException(log);}
+        return id;
+    }
+    private void draw() {
+        texture.updateTexImage(); texture.getTransformMatrix(matrix);
+        EGL14.eglQuerySurface(display,output,EGL14.EGL_WIDTH,size,0); int w=size[0];
+        EGL14.eglQuerySurface(display,output,EGL14.EGL_HEIGHT,size,0); int h=size[0];
+        if(w<=0||h<=0)return;
+        GLES20.glViewport(0,0,w,h); GLES20.glUseProgram(program);
+        int pos=GLES20.glGetAttribLocation(program,"aPos"), uv=GLES20.glGetAttribLocation(program,"aUV");
+        vertices.position(0); GLES20.glVertexAttribPointer(pos,2,GLES20.GL_FLOAT,false,16,vertices);
+        vertices.position(2); GLES20.glVertexAttribPointer(uv,2,GLES20.GL_FLOAT,false,16,vertices);
+        GLES20.glEnableVertexAttribArray(pos); GLES20.glEnableVertexAttribArray(uv);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program,"transform"),1,false,matrix,0);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"pixel"),1f/sourceWidth,1f/sourceHeight);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program,"frame"),0);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
+        require(EGL14.eglSwapBuffers(display,output),"EGL swap");
+    }
+    void close() {
+        closed=true;
+        if(handler!=null) handler.post(()->{cleanup();thread.quitSafely();});
+    }
+    private void cleanup() {
+        if(texture!=null){texture.setOnFrameAvailableListener(null);texture.release();texture=null;}
+        if(input!=null){input.release();input=null;}
+        if(display!=EGL14.EGL_NO_DISPLAY){
+            EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);
+            if(output!=EGL14.EGL_NO_SURFACE)EGL14.eglDestroySurface(display,output);
+            if(context!=EGL14.EGL_NO_CONTEXT)EGL14.eglDestroyContext(display,context);
+            EGL14.eglTerminate(display); EGL14.eglReleaseThread();
+            display=EGL14.EGL_NO_DISPLAY; output=EGL14.EGL_NO_SURFACE; context=EGL14.EGL_NO_CONTEXT;
+        }
+    }
+}
