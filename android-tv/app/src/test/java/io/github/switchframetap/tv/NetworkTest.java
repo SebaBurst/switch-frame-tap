@@ -19,8 +19,15 @@ public final class NetworkTest {
             try(Socket peer=s.accept()){
                 peer.setSoTimeout(2000);
                 check(t.read(data,0,data.length)==0,"short idle should return zero");
+                check(t.readTimeouts()>=1,"idle poll counter");
                 peer.getOutputStream().write(42);
                 check(t.read(data,0,data.length)==1&&data[0]==42,"resume after idle");
+                byte[] burst=new byte[131072]; for(int i=0;i<burst.length;i++) burst[i]=(byte)i;
+                FutureTask<Void> writer=new FutureTask<>(()->{peer.getOutputStream().write(burst);return null;});
+                new Thread(writer,"network-test-burst").start();
+                int total=0; long deadline=System.nanoTime()+3_000_000_000L;
+                while(total<burst.length && System.nanoTime()<deadline){int k=t.read(data,0,Math.min(data.length,burst.length-total));check(k>=0,"unexpected EOF");for(int j=0;j<k;j++)check(data[j]==burst[total+j],"buffered byte order");total+=k;}
+                check(total==burst.length,"complete burst");writer.get(2,TimeUnit.SECONDS);
                 check(t.request(new byte[]{11,22}),"request");
                 check(peer.getInputStream().read()==11&&peer.getInputStream().read()==22,"request bytes");
                 peer.shutdownOutput();

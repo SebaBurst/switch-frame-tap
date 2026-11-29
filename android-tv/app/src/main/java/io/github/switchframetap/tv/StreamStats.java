@@ -7,7 +7,7 @@ final class StreamStats {
     volatile long lastRenderedNs, lastVideoNs;
     volatile double decoderMs, consoleMs, audioQueuedMs, networkJitterMs;
     volatile int videoQueueDepth, videoQueueCapacity;
-    volatile long videoQueueLimitMs;
+    volatile long videoQueueLimitMs, networkReadTimeouts, networkCongestionEvents;
     volatile double audioBufferMs, networkFrameIntervalMs, presentationLeadMs;
     volatile int networkPresentationProfile;
     volatile boolean audioMuted;

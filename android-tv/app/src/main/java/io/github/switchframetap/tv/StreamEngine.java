@@ -120,6 +120,8 @@ final class StreamEngine {
                     currentQueue = queue; queue.networkProfile(networkProfile);
                     long previousArrival = 0;
                     double meanInterval = 0, jitter = 0;
+                    long previousResets = 0;
+                    stats.networkReadTimeouts = 0; stats.networkCongestionEvents = 0;
                     stats.networkFrameIntervalMs = 0;
                     stats.networkJitterMs = 0; stats.videoQueueDepth = 0;
                     a = new AudioPump(stats, stableAudio); audio = a; a.mute(muted); a.start();
@@ -171,7 +173,11 @@ final class StreamEngine {
                             if (packet.receivedNs - keyAskedNs > 300_000_000L && (queue.takeKeyRequest() || queue.needsKeyframe())) {
                                 keyWanted = true; keyAskedNs = packet.receivedNs;   // v0.7.18: with the recording's size request, retried
                             }
-                            stats.videoResets = queue.resets();
+                            long resets = queue.resets();
+                            if (!usb && resets > previousResets && previousArrival != 0 && !packet.key()) stats.networkCongestionEvents += resets - previousResets;
+                            previousResets = resets;
+                            if (connected instanceof TcpTransport) stats.networkReadTimeouts = ((TcpTransport) connected).readTimeouts();
+                            stats.videoResets = resets;
                             stats.videoDropped = queue.dropped();
                             // Video IDR recovery must not repeatedly flush the audio sink.
                         }
