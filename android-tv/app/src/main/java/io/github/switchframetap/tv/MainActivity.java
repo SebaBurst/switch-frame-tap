@@ -884,7 +884,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                             audioKb, s.audioPlayedFrames / 48.0, s.audioQueuedMs,
                             s.audioMuted ? "muted" : "active", s.audioBufferMs,
                             focusGranted ? "focus granted" : "no audio focus", s.decoderErrors, s.skipped,
-                            s.videoDropped, s.unmatchedPts, s.decoder + " · " + s.audio + String.format(Locale.ROOT, "\nJitter %.1f ms · video queue %d", s.networkJitterMs, s.videoQueueDepth) + (enhancement == null ? "" : "\n" + enhancement.diagnostics() + String.format(Locale.ROOT, " · %.1f GPU FPS", gpuFps))));
+                            s.videoDropped, s.unmatchedPts, s.decoder + " · " + s.audio + String.format(Locale.ROOT, "\nJitter %.1f ms · video queue %d/%d · limit %d ms", s.networkJitterMs, s.videoQueueDepth, s.videoQueueCapacity, s.videoQueueLimitMs) + (enhancement == null ? "" : "\n" + enhancement.diagnostics() + String.format(Locale.ROOT, " · %.1f GPU FPS", gpuFps))));
                     sampledNs = now; sampledFrames = s.rendered; sampledBytes = s.bytes; sampledGpuFrames = gpuFrames;
                     sampledReceived = s.received; sampledDecoded = s.decoded; sampledAudio = s.audioBytes;
                 }

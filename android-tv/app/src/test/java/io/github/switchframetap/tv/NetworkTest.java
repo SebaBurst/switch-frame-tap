@@ -65,6 +65,16 @@ public final class NetworkTest {
         check(network.depth()==8,"network queue tolerates a short burst");
         network.offer(new SftProtocol.Packet(SftProtocol.VIDEO,1280,720,9,0,new byte[]{1},now+130_000_000L));
         check(network.depth()==0 && network.takeKeyRequest(),"sequence gap requests IDR");
-        System.out.println("PASS: network burst tolerance and gap recovery");
+        check(network.needsKeyframe(), "repeat request until IDR arrives");
+        network.offer(new SftProtocol.Packet(SftProtocol.VIDEO|SftProtocol.KEY,1280,720,10,0,new byte[]{1},now+145_000_000L));
+        check(!network.needsKeyframe() && network.poll(1).discontinuity,"IDR restores decoding");
+        for(int i=0;i<80;i++) network.tuneNetwork(0,16.67);
+        long calm=network.toleranceMs();
+        for(int i=0;i<80;i++) network.tuneNetwork(30,16.67);
+        check(calm>=100 && network.toleranceMs()>calm && network.toleranceMs()<=180,"adaptive bound");
+        check(network.capacity()<=12,"bounded frame count");
+        VideoQueue usb=new VideoQueue(); usb.tuneNetwork(30,16.67);
+        check(usb.capacity()==6 && usb.toleranceMs()==100,"USB unchanged");
+        System.out.println("PASS: network burst tolerance, adaptive bounds and repeated IDR recovery");
     }
 }

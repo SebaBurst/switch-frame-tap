@@ -74,6 +74,7 @@ final class VideoDecoder implements AutoCloseable {
                     // v0.7.21: a frame is in the decoder - look for its output every millisecond
                     // (it was every 4: up to 4 ms of the age added after the decode, on average 2)
                     if (pending == null) pending = queue.poll(inputsSinceOutput > 0 && System.nanoTime() - lastInputNs < 12_000_000L ? 1 : 4);
+                    stats.videoQueueDepth = queue.depth();
                     if (pending == null) continue;
                     boolean resized = pending.width != width || pending.height != height;
                     if (pending != configuredPacket && (pending.discontinuity || codec == null || resized)) {

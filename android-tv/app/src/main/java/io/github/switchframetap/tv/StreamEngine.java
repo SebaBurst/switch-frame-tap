@@ -155,12 +155,14 @@ final class StreamEngine {
                                     jitter += (Math.abs(interval - meanInterval) - jitter) / 16.0;
                                     meanInterval += (interval - meanInterval) / 16.0;
                                     stats.networkJitterMs = jitter;
+                                    queue.tuneNetwork(jitter, meanInterval);
                                 } else { meanInterval = 0; jitter = 0; }
                             }
                             previousArrival = packet.receivedNs;
                             queue.offer(packet);
-                            stats.videoQueueDepth = queue.depth();
-                            if (packet.receivedNs - keyAskedNs > 300_000_000L && queue.takeKeyRequest()) {
+                            stats.videoQueueLimitMs = queue.toleranceMs();
+                            stats.videoQueueCapacity = queue.capacity();
+                            if (packet.receivedNs - keyAskedNs > 300_000_000L && (queue.takeKeyRequest() || queue.needsKeyframe())) {
                                 keyWanted = true; keyAskedNs = packet.receivedNs;   // v0.7.18: with the recording's size request, retried
                             }
                             stats.videoResets = queue.resets();

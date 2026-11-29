@@ -12,6 +12,17 @@ final class VideoQueue {
     private int width, height;
     private long resets, dropped;
     private final boolean network;
+    private long networkLimitNs = 140_000_000L;
+    private int networkCapacity = 10;
+    synchronized void tuneNetwork(double jitterMs, double intervalMs) {
+        if (!network || !Double.isFinite(jitterMs) || !Double.isFinite(intervalMs) || intervalMs <= 0) return;
+        // Bound burst tolerance, not an artificial playout delay. Consume immediately.
+        long target = (long)(Math.max(100, Math.min(180, 100 + 4 * jitterMs)) * 1_000_000);
+        networkLimitNs += (target - networkLimitNs) / 8;
+        networkCapacity = Math.max(6, Math.min(12, (int)Math.ceil(networkLimitNs / 1_000_000.0 / Math.max(8, intervalMs)) + 2));
+    }
+    synchronized long toleranceMs() { return (network ? networkLimitNs : 100_000_000L) / 1_000_000L; }
+    synchronized int capacity() { return network ? networkCapacity : 6; }
     VideoQueue() { this(false); }
     VideoQueue(boolean network) { this.network = network; }
     // v0.7.15 (#27, #32): a reset asks the console for a keyframe at once
@@ -22,8 +33,8 @@ final class VideoQueue {
         // Gaps, session restarts and changed SPS/resolution all invalidate references.
         boolean gap = lastSequence >= 0 && p.sequence != ((lastSequence + 1) & 0xffffffffL);
         lastSequence = p.sequence; width = p.width; height = p.height;
-        boolean late = !queue.isEmpty() && p.receivedNs - queue.peekFirst().receivedNs > (network ? 140_000_000L : 100_000_000L);
-        if (gap || changed || late || queue.size() >= (network ? 10 : 6) || bytes + p.data.length > 16 * 1024 * 1024) {
+        boolean late = !queue.isEmpty() && p.receivedNs - queue.peekFirst().receivedNs > (network ? networkLimitNs : 100_000_000L);
+        if (gap || changed || late || queue.size() >= capacity() || bytes + p.data.length > 16 * 1024 * 1024) {
             dropped += queue.size(); queue.clear(); bytes = 0; waitingKey = true; resets++; wantKey = true;
         }
         if (waitingKey) {
@@ -44,6 +55,7 @@ final class VideoQueue {
     /** True once after a reset: the receiver then asks the console for a keyframe. */
     synchronized boolean takeKeyRequest() { boolean w = wantKey; wantKey = false; return w; }
     synchronized void close() { closed = true; queue.clear(); bytes = 0; notifyAll(); }
+    synchronized boolean needsKeyframe() { return waitingKey; }
     synchronized int depth() { return queue.size(); }
     synchronized long resets() { return resets; }
     synchronized long dropped() { return dropped; }

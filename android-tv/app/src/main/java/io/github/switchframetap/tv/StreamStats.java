@@ -6,7 +6,8 @@ final class StreamStats {
     volatile long decoded, inputSubmitted, unmatchedPts, videoDropped, audioPackets, audioBytes, audioWrittenFrames, audioPlayedFrames;
     volatile long lastRenderedNs, lastVideoNs;
     volatile double decoderMs, consoleMs, audioQueuedMs, networkJitterMs;
-    volatile int videoQueueDepth;
+    volatile int videoQueueDepth, videoQueueCapacity;
+    volatile long videoQueueLimitMs;
     volatile double audioBufferMs;
     volatile boolean audioMuted;
     volatile int width, height;
