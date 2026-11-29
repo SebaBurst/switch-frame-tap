@@ -37,7 +37,8 @@ final class LiteRenderer {
     long submittedFrames() { return presentedFrames; }
     private volatile float strength;
     private volatile float saturation = 1f, contrast = 1f;
-    private volatile boolean deband, edgeScale;
+    private volatile boolean deband, edgeScale, advancedDeband;
+    void advancedDeband(boolean value) { advancedDeband = value; }
     void edgeScale(boolean value) { edgeScale = value; }
     private volatile boolean reduceArtifacts;
     private volatile boolean reduced, edgeActive;
@@ -81,7 +82,7 @@ final class LiteRenderer {
     private static final String FS =
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float; varying vec2 uv; uniform samplerExternalOES frame;" +
-            "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount; uniform float edgeScale; uniform vec2 sourceSize;" +
+            "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount; uniform float edgeScale; uniform vec2 sourceSize; uniform float bandFilter;" +
             "vec3 grade(vec3 c){float y=dot(c,vec3(.2126,.7152,.0722));return clamp((mix(vec3(y),c,sat)-.5)*contrast+.5,0.,1.);}" +
             "vec3 finishColor(vec3 c){float n=fract(dot(mod(gl_FragCoord.xy,vec2(8.)),vec2(.75487766,.56984029)))-.5;return clamp(grade(c)+vec3(n*noise/255.),0.,1.);}" +
             // Edge-directed interpolation of the four texel centers. Prefer the diagonal
@@ -97,7 +98,13 @@ final class LiteRenderer {
             "vec3 diag2=f.x+f.y<=1.?a*(1.-f.x-f.y)+b*f.x+c*f.y:b*(1.-f.y)+c*(1.-f.x)+d*(f.x+f.y-1.);" +
             "float weight=smoothstep(.03,.18,abs(ad-bc));vec3 directed=ad<bc?diag1:diag2;" +
             "return mix(linear,directed,weight*.8);}" +
-            "void main(){vec3 c=reconstruct(uv);if(strength<=0.001 && smoothAmount<=0.001){gl_FragColor=vec4(finishColor(c),1.);return;}" +
+            "vec3 debandColor(vec3 c){if(bandFilter<.5)return c;" +
+            "vec3 a=texture2D(frame,uv+vec2(3.*pixel.x,0.)).rgb;vec3 b=texture2D(frame,uv-vec2(3.*pixel.x,0.)).rgb;" +
+            "vec3 d=texture2D(frame,uv+vec2(0.,3.*pixel.y)).rgb;vec3 e=texture2D(frame,uv-vec2(0.,3.*pixel.y)).rgb;" +
+            "vec3 lo=min(c,min(min(a,b),min(d,e)));vec3 hi=max(c,max(max(a,b),max(d,e)));" +
+            "vec3 span=hi-lo;float edge=max(max(span.r,span.g),span.b);" +
+            "float weight=1.-smoothstep(.012,.045,edge);return mix(c,(a+b+d+e)*.25,.55*weight);}" +
+            "void main(){vec3 c=debandColor(reconstruct(uv));if(strength<=0.001 && smoothAmount<=0.001){gl_FragColor=vec4(finishColor(c),1.);return;}" +
             "vec3 a=texture2D(frame,uv+vec2(pixel.x,0.)).rgb;" +
             "vec3 b=texture2D(frame,uv-vec2(pixel.x,0.)).rgb;" +
             "vec3 d=texture2D(frame,uv+vec2(0.,pixel.y)).rgb;" +
@@ -197,7 +204,7 @@ final class LiteRenderer {
             try {
                 if (fsr == null) fsr = new FsrPass(app);
                 fsr.prepare(sourceWidth, sourceHeight, w, h);
-                renderSource(sourceWidth, sourceHeight, 0f);
+                renderSource(sourceWidth, sourceHeight, 0f, q);
                 fsr.finish(strength);
                 fsrActive = true; fsrStatus = "active";
             } catch (RuntimeException error) {
@@ -206,14 +213,14 @@ final class LiteRenderer {
                 if (fsr != null) { fsr.close(); fsr = null; }
             } finally { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0); }
         }
-        if (!fsrActive) renderSource(w,h,q);
+        if (!fsrActive) renderSource(w,h,q,q);
         require(EGL14.eglSwapBuffers(display,output),"EGL swap");
         presentedNs = System.nanoTime();
         presentedFrames++;
         renderMs = renderMs * .9 + (presentedNs - started) / 1_000_000.0 * .1;
         sample(presentedNs - started, presentedNs);
     }
-    private void renderSource(int w, int h, float q) {
+    private void renderSource(int w, int h, float q, float bandQuality) {
         GLES20.glViewport(0,0,w,h); GLES20.glUseProgram(program);
         int pos=GLES20.glGetAttribLocation(program,"aPos"), uv=GLES20.glGetAttribLocation(program,"aUV");
         vertices.position(0); GLES20.glVertexAttribPointer(pos,2,GLES20.GL_FLOAT,false,16,vertices);
@@ -232,6 +239,7 @@ final class LiteRenderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength*q);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"sat"),saturation);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"contrast"),contrast);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"bandFilter"),advancedDeband ? bandQuality : 0f);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"noise"),deband ? q : 0f);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"smoothAmount"),reduceArtifacts ? .35f*q : 0f);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);

@@ -60,7 +60,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Ui.Toggle enhanceToggle;
     private int sharpness, liteSaturation, liteContrast;
     private final Runnable[] liteSteppers = new Runnable[3];
-    private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle, liteEdgeToggle;
+    private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle, liteEdgeToggle, liteBandToggle;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
     private EditText ip;
@@ -399,6 +399,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             prefs.edit().putBoolean("lite_deband", value).apply();
             if (enhancement != null) enhancement.deband(value);
         });
+        liteBandToggle = toggleRow(body, "Advanced debanding (experimental)", "Smooth small color steps while protecting strong edges", prefs.getBoolean("lite_advanced_deband", false), value -> {
+            prefs.edit().putBoolean("lite_advanced_deband", value).apply();
+            if (enhancement != null) enhancement.advancedDeband(value);
+        });
         liteArtifactToggle = toggleRow(body, "Artifact smoothing", "Light smoothing in flat regions; optional", prefs.getBoolean("lite_artifacts", false), value -> {
             prefs.edit().putBoolean("lite_artifacts", value).apply();
             if (enhancement != null) enhancement.reduceArtifacts(value);
@@ -678,6 +682,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 renderer.fsr(prefs.getBoolean("lite_fsr", false));
                 renderer.edgeScale(prefs.getBoolean("lite_edge_scale", false));
                 renderer.deband(prefs.getBoolean("lite_deband", false));
+                renderer.advancedDeband(prefs.getBoolean("lite_advanced_deband", false));
                 renderer.reduceArtifacts(prefs.getBoolean("lite_artifacts", false));
                 renderer.start((input, error) -> handler.post(() -> {
                     if (enhancement != renderer) return;
@@ -1023,12 +1028,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean extra = choice == 2;
         prefs.edit().putInt("lite_sharpness", sharpness).putInt("lite_sat", liteSaturation)
                 .putInt("lite_contrast", liteContrast).putBoolean("lite_deband", extra)
-                .putBoolean("lite_artifacts", extra).putBoolean("lite_edge_scale", extra).putBoolean("lite_auto_quality", true).apply();
+                .putBoolean("lite_artifacts", extra).putBoolean("lite_advanced_deband", extra).putBoolean("lite_edge_scale", extra).putBoolean("lite_auto_quality", true).apply();
         for (Runnable update : liteSteppers) if (update != null) update.run();
-        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(extra);
+        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(extra); liteBandToggle.set(extra);
         if (enhancement != null) {
             enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast);
-            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra);
+            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra); enhancement.advancedDeband(extra);
         }
         if (!enhance) {
             enhance = true; enhanceToggle.set(true); prefs.edit().putBoolean("lite_hd", true).apply();
