@@ -29,6 +29,9 @@ final class StreamEngine {
     private final Context context;
     private final Surface surface;
     private final boolean usb, stableAudio;
+    private volatile int networkProfile = 1;
+    private volatile VideoQueue currentQueue;
+    void networkProfile(int value) { networkProfile = value; VideoQueue q = currentQueue; if (q != null) q.networkProfile(value); }
     private final String address;
     private String rememberedAddress;
     private final Listener listener;
@@ -114,6 +117,7 @@ final class StreamEngine {
                     if (stopped) break;
                     keyWanted = true;
                     VideoQueue queue = new VideoQueue(!usb);
+                    currentQueue = queue; queue.networkProfile(networkProfile);
                     long previousArrival = 0;
                     double meanInterval = 0, jitter = 0;
                     stats.networkJitterMs = 0; stats.videoQueueDepth = 0;
@@ -183,7 +187,7 @@ final class StreamEngine {
                     if (video != null) video.close();
                     if (a != null) a.close();
                     audio = null;
-                    decoder = null;
+                    decoder = null; currentQueue = null;
                     stats.lastRenderedNs = 0; stats.audioQueuedMs = 0;
                     stats.transport = "";
                     stats.lastVideoNs = 0;

@@ -62,6 +62,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Ui.Toggle enhanceToggle;
     private int sharpness, liteSaturation, liteContrast, liteGamma, liteWarmth;
     private int liteOutput;
+    private TextView networkProfileLabel;
+    private final String[] networkProfiles = {"Baja latencia", "Equilibrado", "Máxima fluidez"};
+    private int networkProfile() { return Math.max(0,Math.min(2,prefs.getInt("network_profile",1))); }
+    private void chooseNetworkProfile() {
+        new android.app.AlertDialog.Builder(this).setTitle("Perfil de red")
+            .setSingleChoiceItems(networkProfiles, networkProfile(), (dialog, choice) -> {
+                prefs.edit().putInt("network_profile",choice).apply();
+                if (engine != null) engine.networkProfile(choice);
+                if (networkProfileLabel != null) networkProfileLabel.setText("Perfil activo: " + networkProfiles[choice]);
+                dialog.dismiss();
+            }).setNegativeButton("Cancelar",null).show();
+    }
     private int outputHeight() {
         if (liteOutput == 720 || liteOutput == 1080) return liteOutput;
         android.view.Display d = getWindowManager().getDefaultDisplay();
@@ -344,6 +356,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
 
         section(body, "CONNECTION");
+        networkProfileLabel = Ui.text(this, "Perfil activo: " + networkProfiles[networkProfile()], 14, Ui.INK, true);
+        networkProfileLabel.setPadding(dp(12),dp(8),dp(12),dp(4)); body.addView(networkProfileLabel);
+        actionRow(body, "Perfil de red", "Latencia, equilibrio o tolerancia a variaciones Wi-Fi", v -> chooseNetworkProfile());
         LinearLayout conn = new LinearLayout(this); conn.setGravity(Gravity.CENTER_VERTICAL);
         conn.setPadding(dp(12), dp(8), dp(12), dp(8));
         conn.addView(Ui.text(this, "Connection", 16, Ui.INK, false), new LinearLayout.LayoutParams(0, -2, 1));
@@ -792,6 +807,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         sampledGpuFrames = enhancement == null ? 0 : enhancement.submittedFrames();
         lastRecoveryNs = System.nanoTime();
         consoleReason = 0; consoleAt = 0;
+        engine.networkProfile(networkProfile());
         setMessage(""); engine.start(); updateHome();
         padSync();
     }

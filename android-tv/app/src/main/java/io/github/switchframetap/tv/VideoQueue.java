@@ -14,12 +14,23 @@ final class VideoQueue {
     private final boolean network;
     private long networkLimitNs = 140_000_000L;
     private int networkCapacity = 10;
+    private int profile = 1;
+    synchronized void networkProfile(int value) {
+        if (!network) return;
+        int next = Math.max(0,Math.min(2,value));
+        if (next == profile) return;
+        profile = next;
+        networkLimitNs = (profile == 0 ? 85 : profile == 2 ? 180 : 140) * 1_000_000L;
+        networkCapacity = profile == 0 ? 6 : profile == 2 ? 12 : 10;
+    }
     synchronized void tuneNetwork(double jitterMs, double intervalMs) {
         if (!network || !Double.isFinite(jitterMs) || !Double.isFinite(intervalMs) || intervalMs <= 0) return;
         // Bound burst tolerance, not an artificial playout delay. Consume immediately.
-        long target = (long)(Math.max(100, Math.min(180, 100 + 4 * jitterMs)) * 1_000_000);
+        int min = profile == 0 ? 65 : profile == 2 ? 140 : 100;
+        int max = profile == 0 ? 105 : profile == 2 ? 240 : 180;
+        long target = (long)(Math.max(min, Math.min(max, min + 4 * jitterMs)) * 1_000_000);
         networkLimitNs += (target - networkLimitNs) / 8;
-        networkCapacity = Math.max(6, Math.min(12, (int)Math.ceil(networkLimitNs / 1_000_000.0 / Math.max(8, intervalMs)) + 2));
+        networkCapacity = Math.max(profile == 0 ? 4 : 6, Math.min(profile == 0 ? 8 : profile == 2 ? 16 : 12, (int)Math.ceil(networkLimitNs / 1_000_000.0 / Math.max(8, intervalMs)) + 2));
     }
     synchronized long toleranceMs() { return (network ? networkLimitNs : 100_000_000L) / 1_000_000L; }
     synchronized int capacity() { return network ? networkCapacity : 6; }

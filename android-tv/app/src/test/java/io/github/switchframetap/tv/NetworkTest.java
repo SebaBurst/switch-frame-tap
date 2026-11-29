@@ -75,6 +75,13 @@ public final class NetworkTest {
         check(network.capacity()<=12,"bounded frame count");
         VideoQueue usb=new VideoQueue(); usb.tuneNetwork(30,16.67);
         check(usb.capacity()==6 && usb.toleranceMs()==100,"USB unchanged");
-        System.out.println("PASS: network burst tolerance, adaptive bounds and repeated IDR recovery");
+        network.networkProfile(0);
+        for(int i=0;i<80;i++) network.tuneNetwork(40,16.67);
+        check(network.toleranceMs()<=105 && network.capacity()<=8,"low latency bounds");
+        network.networkProfile(2);
+        for(int i=0;i<80;i++) network.tuneNetwork(40,16.67);
+        check(network.toleranceMs()>=140 && network.toleranceMs()<=240 && network.capacity()<=16,"smooth bounds");
+        usb.networkProfile(2); check(usb.capacity()==6,"USB profile ignored");
+        System.out.println("PASS: network burst tolerance, adaptive bounds, profiles and repeated IDR recovery");
     }
 }
