@@ -1073,27 +1073,31 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         };
     }
     private void chooseLitePreset() {
-        String[] names = {"Natural — source colors", "Balanced — recommended", "Quality — extra detail", "Performance — minimal GPU work", "FSR Balanced — recommended for capable TVs", "FSR Quality — extra detail"};
+        String[] names = {"Natural — source colors", "Balanced — recommended", "Quality — extra detail", "Performance — minimal GPU work", "FSR Balanced — recommended for capable TVs", "FSR Quality — extra detail", "Lite 1080p — compatible TV"};
         new android.app.AlertDialog.Builder(this).setTitle("Lite HD graphics preset")
                 .setItems(names, (dialog, choice) -> applyLitePreset(choice)).setNegativeButton("Cancel", null).show();
     }
     private void applyLitePreset(int choice) {
-        int[] strengths = {10, 25, 40, 0, 25, 40};
+        int[] strengths = {10, 25, 40, 0, 25, 40, 30};
         sharpness = strengths[choice]; liteSaturation = 100; liteContrast = 100;
         liteGamma = 100; liteWarmth = 0;
-        boolean useFsr = choice >= 4;
+        boolean useFsr = choice == 4 || choice == 5;
+        boolean compatible = choice == 6;
+        boolean restart = compatible && (liteOutput != 1080 || !legacyRender || directFallback);
+        if (compatible) { liteOutput = 1080; legacyRender = true; directFallback = false; rendererError = ""; prefs.edit().putInt("lite_output",1080).apply(); }
         boolean extra = choice == 2 || choice == 5;
+        boolean useEdge = (extra && !useFsr) || compatible;
         prefs.edit().putInt("lite_sharpness", sharpness).putInt("lite_sat", liteSaturation)
                 .putInt("lite_contrast", liteContrast).putInt("lite_gamma", liteGamma).putInt("lite_warmth", liteWarmth).putBoolean("lite_deband", extra)
-                .putBoolean("lite_artifacts", extra).putBoolean("lite_advanced_deband", extra).putBoolean("lite_edge_scale", extra && !useFsr).putBoolean("lite_fsr", useFsr).putBoolean("lite_auto_quality", true).apply();
+                .putBoolean("lite_artifacts", extra).putBoolean("lite_advanced_deband", extra).putBoolean("lite_edge_scale", useEdge).putBoolean("lite_fsr", useFsr).putBoolean("lite_auto_quality", true).apply();
         for (Runnable update : liteSteppers) if (update != null) update.run();
-        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(extra && !useFsr); liteBandToggle.set(extra); liteFsrToggle.set(useFsr);
+        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(useEdge); liteBandToggle.set(extra); liteFsrToggle.set(useFsr);
         if (enhancement != null) {
             enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast); enhancement.tone(liteGamma, liteWarmth);
-            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra && !useFsr); enhancement.advancedDeband(extra); enhancement.fsr(useFsr);
+            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(useEdge); enhancement.advancedDeband(extra); enhancement.fsr(useFsr);
         }
-        if (!enhance || directFallback) {
-            legacyRender = false; directFallback = false; rendererError = "";
+        if (!enhance || directFallback || restart) {
+            legacyRender = compatible; directFallback = false; rendererError = "";
             enhance = true; enhanceToggle.set(true); prefs.edit().putBoolean("lite_hd", true).apply();
             stopEngine(); releaseEnhancement(); startEngine();
         }

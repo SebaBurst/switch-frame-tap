@@ -98,13 +98,13 @@ final class LiteRenderer {
     private final FloatBuffer vertices = ByteBuffer.allocateDirect(64)
             .order(ByteOrder.nativeOrder()).asFloatBuffer();
     private static final String VS =
-            "attribute vec2 aPos; attribute vec2 aUV; varying vec2 uv; uniform mat4 transform;" +
-            "void main(){gl_Position=vec4(aPos,0.,1.);uv=(transform*vec4(aUV,0.,1.)).xy;}";
+            "attribute vec2 aPos; attribute vec2 aUV; varying mediump vec2 uv; varying mediump vec2 rawUV; uniform mat4 transform;" +
+            "void main(){gl_Position=vec4(aPos,0.,1.);rawUV=aUV;uv=(transform*vec4(aUV,0.,1.)).xy;}";
     // Clamp the detail correction by local contrast to avoid ringing and clipped highlights.
     // This is a lightweight adaptive unsharp filter, not an implementation of FSR.
     private static final String FS =
             "#extension GL_OES_EGL_image_external : require\n" +
-            "precision mediump float; varying vec2 uv; uniform samplerExternalOES frame;" +
+            "precision mediump float; varying mediump vec2 uv; varying mediump vec2 rawUV; uniform samplerExternalOES frame; uniform mat4 transform;" +
             "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount; uniform float edgeScale; uniform vec2 sourceSize; uniform float bandFilter; uniform float gamma; uniform float warmth;" +
             "vec3 grade(vec3 c){float y=dot(c,vec3(.2126,.7152,.0722));vec3 v=clamp((mix(vec3(y),c,sat)-.5)*contrast+.5,0.,1.);if(abs(gamma-1.)>.001)v=pow(v,vec3(1./gamma));return clamp(v*vec3(1.+warmth,1.,1.-warmth),0.,1.);}" +
             "vec3 finishColor(vec3 c){float n=fract(dot(mod(gl_FragCoord.xy,vec2(8.)),vec2(.75487766,.56984029)))-.5;return clamp(grade(c)+vec3(n*noise/255.),0.,1.);}" +
@@ -112,10 +112,11 @@ final class LiteRenderer {
             // with the smaller luminance difference; blend with ordinary bilinear near flats.
             // Independent spatial filter, not AMD FSR.
             "float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}" +
+            "vec3 sourceSample(vec2 t){vec2 halfPixel=.5/sourceSize;return texture2D(frame,(transform*vec4(clamp(t,halfPixel,1.-halfPixel),0.,1.)).xy).rgb;}" +
             "vec3 reconstruct(vec2 t){vec3 linear=texture2D(frame,t).rgb;if(edgeScale<.5)return linear;" +
-            "vec2 p=t*sourceSize-.5;vec2 f=fract(p);vec2 o=(floor(p)+.5)/sourceSize;" +
-            "vec3 a=texture2D(frame,o).rgb;vec3 b=texture2D(frame,o+vec2(pixel.x,0.)).rgb;" +
-            "vec3 c=texture2D(frame,o+vec2(0.,pixel.y)).rgb;vec3 d=texture2D(frame,o+pixel).rgb;" +
+            "vec2 p=rawUV*sourceSize-.5;vec2 f=fract(p);vec2 o=(floor(p)+.5)/sourceSize;" +
+            "vec3 a=sourceSample(o);vec3 b=sourceSample(o+vec2(1./sourceSize.x,0.));" +
+            "vec3 c=sourceSample(o+vec2(0.,1./sourceSize.y));vec3 d=sourceSample(o+1./sourceSize);" +
             "float ad=abs(lum(a)-lum(d));float bc=abs(lum(b)-lum(c));" +
             "vec3 diag1=f.x>=f.y?a*(1.-f.x)+b*(f.x-f.y)+d*f.y:a*(1.-f.y)+c*(f.y-f.x)+d*f.x;" +
             "vec3 diag2=f.x+f.y<=1.?a*(1.-f.x-f.y)+b*f.x+c*f.y:b*(1.-f.y)+c*(1.-f.x)+d*(f.x+f.y-1.);" +
@@ -279,12 +280,12 @@ final class LiteRenderer {
         GLES20.glVertexAttribPointer(uv,2,GLES20.GL_FLOAT,false,16,8);
         GLES20.glEnableVertexAttribArray(pos); GLES20.glEnableVertexAttribArray(uv);
         GLES20.glUniformMatrix4fv(uniform("transform"),1,false,matrix,0);
-        GLES20.glUniform2f(uniform("pixel"),1f/sourceWidth,1f/sourceHeight);
+        GLES20.glUniform2f(uniform("pixel"),Math.abs(matrix[0])/sourceWidth,Math.abs(matrix[5])/sourceHeight);
         reduced = q == 0f;
         GLES20.glUniform2f(uniform("sourceSize"),sourceWidth,sourceHeight);
         // SurfaceTexture may crop the image; avoid the texel-center reconstruction
         // if its transform does not describe a full-size, axis-aligned texture.
-        boolean fullTexture = Math.abs(Math.abs(matrix[0])-1f)<.002f && Math.abs(Math.abs(matrix[5])-1f)<.002f
+        boolean fullTexture = Math.abs(matrix[0])>.01f && Math.abs(matrix[5])>.01f
                 && Math.abs(matrix[1])<.002f && Math.abs(matrix[4])<.002f;
         edgeActive = (edgeScale || fsrWanted) && fullTexture && q > 0f;
         bandActive = advancedDeband && bandQuality > 0f;

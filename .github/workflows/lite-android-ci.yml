@@ -24,7 +24,7 @@ jobs:
           python3 android-tv/check_fsr_shaders.py
       - name: Run host regressions and build test APK
         working-directory: android-tv
-        run: chmod +x gradlew && ./gradlew --no-daemon protocolTest playbackTest networkTest assembleDebug -PsftVersion=0.7.23-lite-personal -PsftVersionCode=723011
+        run: chmod +x gradlew && ./gradlew --no-daemon protocolTest playbackTest networkTest assembleDebug -PsftVersion=0.7.23-lite-personal2 -PsftVersionCode=723012
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: switch-frame-tap-lite-test
