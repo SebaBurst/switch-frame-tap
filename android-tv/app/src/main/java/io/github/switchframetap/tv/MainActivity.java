@@ -78,7 +78,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }).setNegativeButton("Cancel", null).show();
     }
     private final Runnable[] liteSteppers = new Runnable[5];
-    private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle, liteEdgeToggle, liteBandToggle;
+    private Ui.Toggle liteFsrToggle, liteAutoToggle, liteDebandToggle, liteArtifactToggle, liteEdgeToggle, liteBandToggle;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
     private EditText ip;
@@ -383,7 +383,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         section(body, "DISPLAY");
         actionRow(body, "Output resolution", "Automatic, 720p or 1080p", v -> chooseLiteOutput());
-        actionRow(body, "Graphics presets", "Natural, Balanced, Quality or Performance", v -> chooseLitePreset());
+        actionRow(body, "Graphics presets", "Natural, Balanced, Quality, Performance or AMD FSR", v -> chooseLitePreset());
         enhanceToggle = toggleRow(body, "Lite HD (experimental)", "GPU scaling and adaptive sharpening. Reconnects when changed.", enhance, value -> {
             enhance = value; prefs.edit().putBoolean("lite_hd", value).apply();
             stopEngine(); releaseEnhancement(); startEngine();
@@ -409,7 +409,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             liteContrast = value; prefs.edit().putInt("lite_contrast", value).apply();
             if (enhancement != null) enhancement.color(liteSaturation, liteContrast);
         });
-        toggleRow(body, "AMD FSR 1 (experimental)", "EASU + RCAS; needs OpenGL ES 3.1. Falls back on unsupported TVs.", prefs.getBoolean("lite_fsr", false), value -> {
+        liteFsrToggle = toggleRow(body, "AMD FSR 1 (experimental)", "EASU + RCAS; needs OpenGL ES 3.1. Falls back on unsupported TVs.", prefs.getBoolean("lite_fsr", false), value -> {
             prefs.edit().putBoolean("lite_fsr", value).apply();
             if (enhancement != null) enhancement.fsr(value);
         });
@@ -1059,23 +1059,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         };
     }
     private void chooseLitePreset() {
-        String[] names = {"Natural — source colors", "Balanced — recommended", "Quality — extra detail", "Performance — minimal GPU work"};
+        String[] names = {"Natural — source colors", "Balanced — recommended", "Quality — extra detail", "Performance — minimal GPU work", "FSR Balanced — recommended for capable TVs", "FSR Quality — extra detail"};
         new android.app.AlertDialog.Builder(this).setTitle("Lite HD graphics preset")
                 .setItems(names, (dialog, choice) -> applyLitePreset(choice)).setNegativeButton("Cancel", null).show();
     }
     private void applyLitePreset(int choice) {
-        int[] strengths = {10, 25, 40, 0};
+        int[] strengths = {10, 25, 40, 0, 25, 40};
         sharpness = strengths[choice]; liteSaturation = 100; liteContrast = 100;
         liteGamma = 100; liteWarmth = 0;
-        boolean extra = choice == 2;
+        boolean useFsr = choice >= 4;
+        boolean extra = choice == 2 || choice == 5;
         prefs.edit().putInt("lite_sharpness", sharpness).putInt("lite_sat", liteSaturation)
                 .putInt("lite_contrast", liteContrast).putInt("lite_gamma", liteGamma).putInt("lite_warmth", liteWarmth).putBoolean("lite_deband", extra)
-                .putBoolean("lite_artifacts", extra).putBoolean("lite_advanced_deband", extra).putBoolean("lite_edge_scale", extra).putBoolean("lite_auto_quality", true).apply();
+                .putBoolean("lite_artifacts", extra).putBoolean("lite_advanced_deband", extra).putBoolean("lite_edge_scale", extra && !useFsr).putBoolean("lite_fsr", useFsr).putBoolean("lite_auto_quality", true).apply();
         for (Runnable update : liteSteppers) if (update != null) update.run();
-        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(extra); liteBandToggle.set(extra);
+        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(extra && !useFsr); liteBandToggle.set(extra); liteFsrToggle.set(useFsr);
         if (enhancement != null) {
             enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast); enhancement.tone(liteGamma, liteWarmth);
-            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra); enhancement.advancedDeband(extra);
+            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra && !useFsr); enhancement.advancedDeband(extra); enhancement.fsr(useFsr);
         }
         if (!enhance) {
             enhance = true; enhanceToggle.set(true); prefs.edit().putBoolean("lite_hd", true).apply();

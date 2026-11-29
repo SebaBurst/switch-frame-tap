@@ -126,6 +126,7 @@ final class StreamEngine {
                             byte[] ask = requestNow();
                             if (connected.request(ask)) { tries = 0; retryAtNs = 0; if (ask == SftProtocol.RECORD_UNLOCK) unlockWanted = false; }
                             // USB: the console was not listening - again in 150 ms, for ~2 s
+                            else if (connected instanceof TcpTransport) { throw new IOException("Network control write failed"); }
                             else if (++tries < 14) { keyWanted = true; retryAtNs = System.nanoTime() + 150_000_000L; }
                             else { tries = 0; retryAtNs = 0; }
                             keyAskedNs = System.nanoTime();
@@ -145,7 +146,7 @@ final class StreamEngine {
                             receivedVideo = true;
                             stats.received++; stats.lastVideoNs = packet.receivedNs;
                             queue.offer(packet);
-                            if (queue.takeKeyRequest() && packet.receivedNs - keyAskedNs > 300_000_000L) {
+                            if (packet.receivedNs - keyAskedNs > 300_000_000L && queue.takeKeyRequest()) {
                                 keyWanted = true; keyAskedNs = packet.receivedNs;   // v0.7.18: with the recording's size request, retried
                             }
                             stats.videoResets = queue.resets();
