@@ -17,6 +17,7 @@ final class FsrPass {
     private final int[] textures = new int[2], fbos = new int[2];
     private final int[] con = new int[16], rc = new int[4];
     FsrPass(Context app) {
+        if (!GLES30.glGetString(GLES30.GL_VERSION).contains("OpenGL ES 3.")) throw new IllegalStateException("OpenGL ES 3.1 required");
         int[] version = new int[1];
         GLES30.glGetIntegerv(GLES30.GL_MAJOR_VERSION,version,0);
         int major=version[0]; GLES30.glGetIntegerv(GLES30.GL_MINOR_VERSION,version,0);
@@ -79,6 +80,8 @@ final class FsrPass {
     void finish(float strength){
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,fbos[1]);GLES30.glViewport(0,0,dw,dh);
         bind(easu,textures[0]);GLES30.glUniform4uiv(GLES30.glGetUniformLocation(easu,"con[0]"),4,con,0);
+        GLES30.glDisableVertexAttribArray(0);
+        GLES30.glDisableVertexAttribArray(1);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES,0,3);
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,0);bind(rcas,textures[1]);
         float stops=2f-Math.min(2f,Math.max(0f,strength));

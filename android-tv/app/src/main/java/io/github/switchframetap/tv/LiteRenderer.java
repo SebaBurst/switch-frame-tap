@@ -25,6 +25,7 @@ final class LiteRenderer {
     private FsrPass fsr;
     private volatile boolean fsrWanted, fsrActive;
     private boolean fsrFailed;
+    private volatile String fsrStatus = "off";
     void fsr(boolean value) { fsrWanted = value; }
     private final HandlerThread thread = new HandlerThread("sft-lite-gl");
     private Handler handler;
@@ -45,7 +46,7 @@ final class LiteRenderer {
     void color(int sat, int con) { saturation = Math.max(80, Math.min(120, sat))/100f; contrast = Math.max(85, Math.min(115, con))/100f; }
     void deband(boolean value) { deband = value; }
     void reduceArtifacts(boolean value) { reduceArtifacts = value; }
-    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, fsrActive ? "AMD FSR 1" : reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
+    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, fsrActive ? "AMD FSR 1" : fsrWanted ? "FSR " + fsrStatus : reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
     private volatile boolean autoQuality = true;
     private float quality = 1f;
     private long sampleStart;
@@ -188,15 +189,19 @@ final class LiteRenderer {
         if(w<=0||h<=0)return;
         float q = autoQuality ? quality : 1f;
         fsrActive = false;
+        if (!fsrWanted) fsrStatus = "off";
+        else if (fsrFailed) fsrStatus = "unavailable";
+        else if (q == 0f) fsrStatus = "performance fallback";
+        else fsrStatus = "waiting for compatible input";
         if (fsrWanted && !fsrFailed && q > 0f && sourceWidth <= w && sourceHeight <= h) {
             try {
                 if (fsr == null) fsr = new FsrPass(app);
                 fsr.prepare(sourceWidth, sourceHeight, w, h);
                 renderSource(sourceWidth, sourceHeight, 0f);
                 fsr.finish(strength);
-                fsrActive = true;
+                fsrActive = true; fsrStatus = "active";
             } catch (RuntimeException error) {
-                fsrFailed = true;
+                fsrFailed = true; fsrStatus = "unavailable";
                 android.util.Log.w("SFT-TV", "FSR unavailable; using lightweight scaler", error);
                 if (fsr != null) { fsr.close(); fsr = null; }
             } finally { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0); }
