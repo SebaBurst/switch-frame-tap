@@ -93,13 +93,17 @@ final class StreamEngine {
     private void run() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
         try {
+            int failures = 0;
             while (!stopped) {
+                boolean receivedVideo = false;
                 VideoDecoder video = null;
                 AudioPump a = null;
                 try {
                     SftProtocol.Source connected = usb ? usbConnect() : networkConnect();
-                    if (connected == null || stopped) break;
+                    if (connected == null) break;
                     source = connected;
+                    if (stopped) break;
+                    keyWanted = true;
                     VideoQueue queue = new VideoQueue();
                     a = new AudioPump(stats, stableAudio); audio = a; a.mute(muted); a.start();
                     video = new VideoDecoder(surface, queue, stats, this::status); decoder = video; video.start();
@@ -129,6 +133,7 @@ final class StreamEngine {
                             a.offer(packet);
                         }
                         else {
+                            receivedVideo = true;
                             stats.received++; stats.lastVideoNs = packet.receivedNs;
                             queue.offer(packet);
                             if (queue.takeKeyRequest() && packet.receivedNs - keyAskedNs > 300_000_000L) {
@@ -154,8 +159,11 @@ final class StreamEngine {
                     audio = null;
                     decoder = null;
                     stats.lastRenderedNs = 0; stats.audioQueuedMs = 0;
+                    stats.transport = "";
+                    stats.lastVideoNs = 0;
                 }
-                pause(800);
+                failures = receivedVideo ? 0 : Math.min(4, failures + 1);
+                pause(usb ? 800 : Math.min(5000, 400 << failures));
             }
         } finally { closeSource(); }
     }
@@ -213,13 +221,19 @@ final class StreamEngine {
             return tcp(address, Transports.PORT);
         }
         String recent = rememberedAddress;
+        // Try the last working IP even if the discovery port is temporarily unavailable.
+        if (SftProtocol.ipv4(recent) && !stopped) {
+            try { return tcp(recent, Transports.PORT); }
+            catch (IOException ignored) { }
+        }
+        if (stopped) return null;
         DatagramSocket beacon = new DatagramSocket(null);
         discovery = beacon;
         try {
             beacon.setReuseAddress(true);
             beacon.bind(new InetSocketAddress(Transports.BEACON));
             beacon.setSoTimeout(400);
-            long nextTry = 0;
+            long nextTry = System.nanoTime() + 3_000_000_000L;
             String hint = null;
             while (!stopped) {
                 if (SftProtocol.ipv4(recent) && System.nanoTime() >= nextTry) {

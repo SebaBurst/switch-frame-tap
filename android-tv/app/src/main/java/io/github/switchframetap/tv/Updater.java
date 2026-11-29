@@ -31,7 +31,7 @@ import org.json.JSONObject;
  *  asks to allow installs from this app); the release key signs every APK,
  *  so it installs over this one. */
 final class Updater {
-    static final String REPO = "TomasUribe/switch-frame-tap";
+    static final String REPO = "SebaBurst/switch-frame-tap";
     private static final String ACTION = "io.github.switchframetap.tv.INSTALL_RESULT";
 
     enum State { IDLE, CHECKING, LATEST, FOUND, GETTING, INSTALLING, FAILED }
