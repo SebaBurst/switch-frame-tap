@@ -58,7 +58,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Surface enhancedInput;
     private boolean enhance, releasingEnhancement;
     private Ui.Toggle enhanceToggle;
-    private int sharpness;
+    private int sharpness, liteSaturation, liteContrast;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
     private EditText ip;
@@ -120,6 +120,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stats = prefs.getBoolean("stats", false);
         enhance = prefs.getBoolean("lite_hd", tvDefault());
         sharpness = Math.max(0, Math.min(60, prefs.getInt("lite_sharpness", 25)));
+        liteSaturation = Math.max(80, Math.min(120, prefs.getInt("lite_sat", 100)));
+        liteContrast = Math.max(85, Math.min(115, prefs.getInt("lite_contrast", 100)));
         requested = prefs.getBoolean("auto", false);   // connect again if it was connected last time
         pad = new PadInput(this, handler, new PadInput.Host() {
             @Override public StreamEngine engine() { return engine; }
@@ -371,6 +373,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         statsToggle = toggleRow(body, "Stats overlay", "Frame rates, bitrate, decoder and sound", stats, value -> {
             stats = value; prefs.edit().putBoolean("stats", value).apply();
             hud.setVisibility(value && engine != null ? View.VISIBLE : View.GONE);
+        });
+
+        stepperRow(body, "Lite HD saturation", "100 preserves source colors", 80, 120, 5, liteSaturation, value -> {
+            liteSaturation = value; prefs.edit().putInt("lite_sat", value).apply();
+            if (enhancement != null) enhancement.color(liteSaturation, liteContrast);
+        });
+        stepperRow(body, "Lite HD contrast", "100 preserves source contrast", 85, 115, 5, liteContrast, value -> {
+            liteContrast = value; prefs.edit().putInt("lite_contrast", value).apply();
+            if (enhancement != null) enhancement.color(liteSaturation, liteContrast);
+        });
+        toggleRow(body, "Gradient dithering", "Subtle pattern to mask visible banding", prefs.getBoolean("lite_deband", false), value -> {
+            prefs.edit().putBoolean("lite_deband", value).apply();
+            if (enhancement != null) enhancement.deband(value);
+        });
+        toggleRow(body, "Artifact smoothing", "Light smoothing in flat regions; optional", prefs.getBoolean("lite_artifacts", false), value -> {
+            prefs.edit().putBoolean("lite_artifacts", value).apply();
+            if (enhancement != null) enhancement.reduceArtifacts(value);
         });
 
         section(body, "UPDATES");
@@ -643,6 +662,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 final LiteRenderer renderer = new LiteRenderer(picture.getHolder().getSurface(), sharpness);
                 enhancement = renderer;
                 renderer.autoQuality(prefs.getBoolean("lite_auto_quality", true));
+                renderer.color(liteSaturation, liteContrast);
+                renderer.deband(prefs.getBoolean("lite_deband", false));
+                renderer.reduceArtifacts(prefs.getBoolean("lite_artifacts", false));
                 renderer.start((input, error) -> handler.post(() -> {
                     if (enhancement != renderer) return;
                     if (error != null) {
@@ -786,7 +808,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                             audioKb, s.audioPlayedFrames / 48.0, s.audioQueuedMs,
                             s.audioMuted ? "muted" : "active", s.audioBufferMs,
                             focusGranted ? "focus granted" : "no audio focus", s.decoderErrors, s.skipped,
-                            s.videoDropped, s.unmatchedPts, s.decoder + " · " + s.audio));
+                            s.videoDropped, s.unmatchedPts, s.decoder + " · " + s.audio + (enhancement == null ? "" : "\n" + enhancement.diagnostics())));
                     sampledNs = now; sampledFrames = s.rendered; sampledBytes = s.bytes;
                     sampledReceived = s.received; sampledDecoded = s.decoded; sampledAudio = s.audioBytes;
                 }

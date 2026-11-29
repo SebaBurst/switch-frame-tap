@@ -29,6 +29,16 @@ final class LiteRenderer {
     private volatile long presentedNs;
     long lastPresentedNs() { return presentedNs; }
     private volatile float strength;
+    private volatile float saturation = 1f, contrast = 1f;
+    private volatile boolean deband;
+    private volatile boolean reduceArtifacts;
+    private volatile boolean reduced;
+    private volatile long presentedFrames;
+    private volatile double renderMs;
+    void color(int sat, int con) { saturation = Math.max(80, Math.min(120, sat))/100f; contrast = Math.max(85, Math.min(115, con))/100f; }
+    void deband(boolean value) { deband = value; }
+    void reduceArtifacts(boolean value) { reduceArtifacts = value; }
+    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, reduced ? "bilinear" : "enhanced", presentedFrames); }
     private volatile boolean autoQuality = true;
     private float quality = 1f;
     private long sampleStart;
@@ -63,16 +73,20 @@ final class LiteRenderer {
     private static final String FS =
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float; varying vec2 uv; uniform samplerExternalOES frame;" +
-            "uniform vec2 pixel; uniform float strength;" +
-            "void main(){vec3 c=texture2D(frame,uv).rgb;if(strength<=0.001){gl_FragColor=vec4(c,1.);return;}" +
+            "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount;" +
+            "vec3 grade(vec3 c){float y=dot(c,vec3(.2126,.7152,.0722));return clamp((mix(vec3(y),c,sat)-.5)*contrast+.5,0.,1.);}" +
+            "vec3 finishColor(vec3 c){float n=fract(dot(mod(gl_FragCoord.xy,vec2(8.)),vec2(.75487766,.56984029)))-.5;return clamp(grade(c)+vec3(n*noise/255.),0.,1.);}" +
+            "void main(){vec3 c=texture2D(frame,uv).rgb;if(strength<=0.001 && smoothAmount<=0.001){gl_FragColor=vec4(finishColor(c),1.);return;}" +
             "vec3 a=texture2D(frame,uv+vec2(pixel.x,0.)).rgb;" +
             "vec3 b=texture2D(frame,uv-vec2(pixel.x,0.)).rgb;" +
             "vec3 d=texture2D(frame,uv+vec2(0.,pixel.y)).rgb;" +
             "vec3 e=texture2D(frame,uv-vec2(0.,pixel.y)).rgb;" +
             "vec3 lo=min(c,min(min(a,b),min(d,e)));vec3 hi=max(c,max(max(a,b),max(d,e)));" +
-            "vec3 detail=c-(a+b+d+e)*.25;" +
+            "vec3 avg=(a+b+d+e)*.25;vec3 detail=c-avg;" +
+            "float span=max(max(hi.r-lo.r,hi.g-lo.g),hi.b-lo.b);" +
+            "float flat=1.-smoothstep(.025,.09,span);c=mix(c,avg,smoothAmount*flat);" +
             "vec3 correction=clamp(detail,-(hi-lo)*.25,(hi-lo)*.25);" +
-            "gl_FragColor=vec4(clamp(c+strength*correction,0.,1.),1.);}";
+            "gl_FragColor=vec4(finishColor(c+strength*correction),1.);}";
     LiteRenderer(Surface window, int sharpness) {
         this.window = window; sharpness(sharpness);
         vertices.put(new float[]{-1,-1,0,0, 1,-1,1,0, -1,1,0,1, 1,1,1,1}).position(0);
@@ -153,12 +167,20 @@ final class LiteRenderer {
         GLES20.glEnableVertexAttribArray(pos); GLES20.glEnableVertexAttribArray(uv);
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program,"transform"),1,false,matrix,0);
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"pixel"),1f/sourceWidth,1f/sourceHeight);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength * (autoQuality ? quality : 1f));
+        float q = autoQuality ? quality : 1f;
+        reduced = q == 0f;
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength*q);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"sat"),saturation);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"contrast"),contrast);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"noise"),deband ? q : 0f);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"smoothAmount"),reduceArtifacts ? .35f*q : 0f);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program,"frame"),0);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
         require(EGL14.eglSwapBuffers(display,output),"EGL swap");
         presentedNs = System.nanoTime();
+        presentedFrames++;
+        renderMs = renderMs * .9 + (presentedNs - started) / 1_000_000.0 * .1;
         sample(presentedNs - started, presentedNs);
     }
     void close(Runnable done) {
