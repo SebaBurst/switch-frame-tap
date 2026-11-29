@@ -29,6 +29,21 @@ final class LiteRenderer {
     private volatile long presentedNs;
     long lastPresentedNs() { return presentedNs; }
     private volatile float strength;
+    private volatile boolean autoQuality = true;
+    private float quality = 1f;
+    private long sampleStart;
+    private int slowFrames, sampleFrames;
+    void autoQuality(boolean enabled) { autoQuality = enabled; }
+    private void sample(long elapsed, long now) {
+        if (!autoQuality) { quality = 1f; sampleStart = 0; sampleFrames = slowFrames = 0; return; }
+        if (sampleStart == 0) sampleStart = now;
+        sampleFrames++; if (elapsed > 20_000_000L) slowFrames++;
+        if (now - sampleStart >= 2_000_000_000L) {
+            if (sampleFrames >= 20 && slowFrames * 3 > sampleFrames) quality = 0f;
+            // Remain in low-cost mode until reconnect; avoids repeated oscillations.
+            sampleStart = now; sampleFrames = slowFrames = 0;
+        }
+    }
     private volatile int sourceWidth = 1280, sourceHeight = 720;
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
     private EGLContext context = EGL14.EGL_NO_CONTEXT;
@@ -49,7 +64,7 @@ final class LiteRenderer {
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float; varying vec2 uv; uniform samplerExternalOES frame;" +
             "uniform vec2 pixel; uniform float strength;" +
-            "void main(){vec3 c=texture2D(frame,uv).rgb;" +
+            "void main(){vec3 c=texture2D(frame,uv).rgb;if(strength<=0.001){gl_FragColor=vec4(c,1.);return;}" +
             "vec3 a=texture2D(frame,uv+vec2(pixel.x,0.)).rgb;" +
             "vec3 b=texture2D(frame,uv-vec2(pixel.x,0.)).rgb;" +
             "vec3 d=texture2D(frame,uv+vec2(0.,pixel.y)).rgb;" +
@@ -126,6 +141,7 @@ final class LiteRenderer {
         return id;
     }
     private void draw() {
+        long started = System.nanoTime();
         texture.updateTexImage(); texture.getTransformMatrix(matrix);
         EGL14.eglQuerySurface(display,output,EGL14.EGL_WIDTH,size,0); int w=size[0];
         EGL14.eglQuerySurface(display,output,EGL14.EGL_HEIGHT,size,0); int h=size[0];
@@ -137,12 +153,13 @@ final class LiteRenderer {
         GLES20.glEnableVertexAttribArray(pos); GLES20.glEnableVertexAttribArray(uv);
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program,"transform"),1,false,matrix,0);
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"pixel"),1f/sourceWidth,1f/sourceHeight);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength * (autoQuality ? quality : 1f));
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program,"frame"),0);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
         require(EGL14.eglSwapBuffers(display,output),"EGL swap");
         presentedNs = System.nanoTime();
+        sample(presentedNs - started, presentedNs);
     }
     void close(Runnable done) {
         closed=true;

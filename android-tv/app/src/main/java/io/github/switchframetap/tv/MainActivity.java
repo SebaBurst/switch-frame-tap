@@ -76,6 +76,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean usbMode, resumed, surfaceReady, requested, tv, showingVideo;
     private boolean mute, stable, stats;
     private volatile StreamEngine engine;
+    private StreamEngine retiringEngine;
     private PadInput pad;                          // v0.7.20-beta2: a controller on this device plays the Switch
     private TextView padStatus, padTest, drawerTitle;
     private String padShown = "", testShown = "";
@@ -358,6 +359,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             enhance = value; prefs.edit().putBoolean("lite_hd", value).apply();
             stopEngine(); releaseEnhancement(); startEngine();
         });
+        toggleRow(body, "Automatic performance", "Reduce sharpening when rendering repeatedly misses its frame budget", prefs.getBoolean("lite_auto_quality", true), value -> {
+            prefs.edit().putBoolean("lite_auto_quality", value).apply();
+            if (enhancement != null) enhancement.autoQuality(value);
+        });
         stepperRow(body, "Lite HD sharpness", "0 is natural; higher values accentuate fine details", 0, 60, 5, sharpness, value -> {
             sharpness = value; prefs.edit().putInt("lite_sharpness", value).apply();
             if (enhancement != null) enhancement.sharpness(value);
@@ -629,18 +634,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stopEngine(); setMessage(""); updateHome();
     }
     private void startEngine() {
-        if (!requested || !resumed || !surfaceReady || engine != null || releasingEnhancement) return;
+        if (!requested || !resumed || !surfaceReady || engine != null || retiringEngine != null || releasingEnhancement) return;
         if (enhance && enhancedInput == null) {
             if (enhancement == null) {
                 // Limit GPU work on 4K TVs; SurfaceFlinger scales the Full HD buffer.
                 picture.getHolder().setFixedSize(1920, 1080);
                 final LiteRenderer renderer = new LiteRenderer(picture.getHolder().getSurface(), sharpness);
                 enhancement = renderer;
+                renderer.autoQuality(prefs.getBoolean("lite_auto_quality", true));
                 renderer.start((input, error) -> handler.post(() -> {
                     if (enhancement != renderer) return;
                     if (error != null) {
                         stopEngine(); enhance = false; releaseEnhancement();
                         prefs.edit().putBoolean("lite_hd", false).apply();
+                        if (enhanceToggle != null) enhanceToggle.set(false);
                         toast("Lite HD unavailable; using original video");
                     } else enhancedInput = input;
                     startEngine();
@@ -699,7 +706,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void stopEngine() {
         StreamEngine old = engine; engine = null;
         focusSerial++;
-        if (old != null) old.stop();
+        if (old != null) {
+            old.stop();
+            retiringEngine = old;
+            new Thread(() -> {
+                old.awaitStopped();
+                handler.post(() -> {
+                    if (retiringEngine == old) retiringEngine = null;
+                    if (!isFinishing() && !isDestroyed()) startEngine();
+                });
+            }, "sft-stop-wait").start();
+        }
         hud.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 26 && audioFocusRequest != null) audioManager.abandonAudioFocusRequest(audioFocusRequest);
         else if (audioFocus != null) audioManager.abandonAudioFocus(audioFocus);

@@ -85,6 +85,14 @@ final class StreamEngine {
         DatagramSocket d = discovery; if (d != null) d.close();
         closeSource();
     }
+    void awaitStopped() {
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            try { thread.join(); }
+            catch (InterruptedException e) { interrupted = true; }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
     private void closeSource() {
         SftProtocol.Source s = source;
         if (s != null) try { s.close(); } catch (IOException ignored) { }
