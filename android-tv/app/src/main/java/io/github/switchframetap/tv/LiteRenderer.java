@@ -36,7 +36,11 @@ final class LiteRenderer {
     long lastPresentedNs() { return presentedNs; }
     long submittedFrames() { return presentedFrames; }
     private volatile float strength;
-    private volatile float saturation = 1f, contrast = 1f;
+    private volatile float saturation = 1f, contrast = 1f, gamma = 1f, warmth = 0f;
+    void tone(int gammaPercent, int warmthPercent) {
+        gamma = Math.max(80, Math.min(120, gammaPercent))/100f;
+        warmth = Math.max(-10, Math.min(10, warmthPercent))/100f;
+    }
     private volatile boolean deband, edgeScale, advancedDeband;
     void advancedDeband(boolean value) { advancedDeband = value; }
     void edgeScale(boolean value) { edgeScale = value; }
@@ -82,8 +86,8 @@ final class LiteRenderer {
     private static final String FS =
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float; varying vec2 uv; uniform samplerExternalOES frame;" +
-            "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount; uniform float edgeScale; uniform vec2 sourceSize; uniform float bandFilter;" +
-            "vec3 grade(vec3 c){float y=dot(c,vec3(.2126,.7152,.0722));return clamp((mix(vec3(y),c,sat)-.5)*contrast+.5,0.,1.);}" +
+            "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount; uniform float edgeScale; uniform vec2 sourceSize; uniform float bandFilter; uniform float gamma; uniform float warmth;" +
+            "vec3 grade(vec3 c){float y=dot(c,vec3(.2126,.7152,.0722));vec3 v=clamp((mix(vec3(y),c,sat)-.5)*contrast+.5,0.,1.);if(abs(gamma-1.)>.001)v=pow(v,vec3(1./gamma));return clamp(v*vec3(1.+warmth,1.,1.-warmth),0.,1.);}" +
             "vec3 finishColor(vec3 c){float n=fract(dot(mod(gl_FragCoord.xy,vec2(8.)),vec2(.75487766,.56984029)))-.5;return clamp(grade(c)+vec3(n*noise/255.),0.,1.);}" +
             // Edge-directed interpolation of the four texel centers. Prefer the diagonal
             // with the smaller luminance difference; blend with ordinary bilinear near flats.
@@ -239,6 +243,8 @@ final class LiteRenderer {
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength*q);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"sat"),saturation);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"contrast"),contrast);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"gamma"),gamma);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"warmth"),warmth);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"bandFilter"),advancedDeband ? bandQuality : 0f);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"noise"),deband ? q : 0f);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"smoothAmount"),reduceArtifacts ? .35f*q : 0f);

@@ -58,8 +58,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Surface enhancedInput;
     private boolean enhance, releasingEnhancement;
     private Ui.Toggle enhanceToggle;
-    private int sharpness, liteSaturation, liteContrast;
-    private final Runnable[] liteSteppers = new Runnable[3];
+    private int sharpness, liteSaturation, liteContrast, liteGamma, liteWarmth;
+    private final Runnable[] liteSteppers = new Runnable[5];
     private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle, liteEdgeToggle, liteBandToggle;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
@@ -125,6 +125,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         sharpness = Math.max(0, Math.min(60, prefs.getInt("lite_sharpness", 25)));
         liteSaturation = Math.max(80, Math.min(120, prefs.getInt("lite_sat", 100)));
         liteContrast = Math.max(85, Math.min(115, prefs.getInt("lite_contrast", 100)));
+        liteGamma = Math.max(80, Math.min(120, prefs.getInt("lite_gamma", 100)));
+        liteWarmth = Math.max(-10, Math.min(10, prefs.getInt("lite_warmth", 0)));
         requested = prefs.getBoolean("auto", false);   // connect again if it was connected last time
         pad = new PadInput(this, handler, new PadInput.Host() {
             @Override public StreamEngine engine() { return engine; }
@@ -398,6 +400,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         liteDebandToggle = toggleRow(body, "Gradient dithering", "Subtle pattern to mask visible banding", prefs.getBoolean("lite_deband", false), value -> {
             prefs.edit().putBoolean("lite_deband", value).apply();
             if (enhancement != null) enhancement.deband(value);
+        });
+        liteSteppers[3] = stepperRow(body, "Lite HD gamma", "100 is neutral; higher values brighten midtones", 80, 120, 5, liteGamma, value -> {
+            liteGamma = value; prefs.edit().putInt("lite_gamma", value).apply();
+            if (enhancement != null) enhancement.tone(liteGamma, liteWarmth);
+        });
+        liteSteppers[4] = stepperRow(body, "Lite HD warmth", "0 is neutral; negative is cooler, positive is warmer", -10, 10, 2, liteWarmth, value -> {
+            liteWarmth = value; prefs.edit().putInt("lite_warmth", value).apply();
+            if (enhancement != null) enhancement.tone(liteGamma, liteWarmth);
+        });
+        actionRow(body, "Reset color tuning", "Restore the neutral source-color reference", v -> {
+            liteSaturation = liteContrast = liteGamma = 100; liteWarmth = 0;
+            prefs.edit().putInt("lite_sat", 100).putInt("lite_contrast", 100)
+                    .putInt("lite_gamma", 100).putInt("lite_warmth", 0).apply();
+            for (int i = 1; i < liteSteppers.length; i++) if (liteSteppers[i] != null) liteSteppers[i].run();
+            if (enhancement != null) { enhancement.color(100,100); enhancement.tone(100,0); }
         });
         liteBandToggle = toggleRow(body, "Advanced debanding (experimental)", "Smooth small color steps while protecting strong edges", prefs.getBoolean("lite_advanced_deband", false), value -> {
             prefs.edit().putBoolean("lite_advanced_deband", value).apply();
@@ -679,6 +696,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 enhancement = renderer;
                 renderer.autoQuality(prefs.getBoolean("lite_auto_quality", true));
                 renderer.color(liteSaturation, liteContrast);
+                renderer.tone(liteGamma, liteWarmth);
                 renderer.fsr(prefs.getBoolean("lite_fsr", false));
                 renderer.edgeScale(prefs.getBoolean("lite_edge_scale", false));
                 renderer.deband(prefs.getBoolean("lite_deband", false));
@@ -1014,6 +1032,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if ("Lite HD sharpness".equals(label)) now[0] = sharpness;
             else if ("Lite HD saturation".equals(label)) now[0] = liteSaturation;
             else if ("Lite HD contrast".equals(label)) now[0] = liteContrast;
+            else if ("Lite HD gamma".equals(label)) now[0] = liteGamma;
+            else if ("Lite HD warmth".equals(label)) now[0] = liteWarmth;
             number.setText(now[0] + "%");
         };
     }
@@ -1025,14 +1045,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void applyLitePreset(int choice) {
         int[] strengths = {10, 25, 40, 0};
         sharpness = strengths[choice]; liteSaturation = 100; liteContrast = 100;
+        liteGamma = 100; liteWarmth = 0;
         boolean extra = choice == 2;
         prefs.edit().putInt("lite_sharpness", sharpness).putInt("lite_sat", liteSaturation)
-                .putInt("lite_contrast", liteContrast).putBoolean("lite_deband", extra)
+                .putInt("lite_contrast", liteContrast).putInt("lite_gamma", liteGamma).putInt("lite_warmth", liteWarmth).putBoolean("lite_deband", extra)
                 .putBoolean("lite_artifacts", extra).putBoolean("lite_advanced_deband", extra).putBoolean("lite_edge_scale", extra).putBoolean("lite_auto_quality", true).apply();
         for (Runnable update : liteSteppers) if (update != null) update.run();
         liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(extra); liteBandToggle.set(extra);
         if (enhancement != null) {
-            enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast);
+            enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast); enhancement.tone(liteGamma, liteWarmth);
             enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra); enhancement.advancedDeband(extra);
         }
         if (!enhance) {

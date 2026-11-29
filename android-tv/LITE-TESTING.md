@@ -21,3 +21,6 @@ upstream repository are not modified.
 7. Check 1080p and 4K TVs; record actual FPS and latency before claiming gains.
 
 Host tests and APK build are not substitutes for physical TV validation.
+
+## Color reference
+Use saturation 100, contrast 100, gamma 100 and warmth 0 as the neutral baseline. Compare the same scene on the Lite and TV, with TV game mode and dynamic color/contrast disabled. Adjust midtones and warmth in small steps. These are subjective tuning controls, not measured Switch Lite panel calibration. Test with FSR on and off. Reset color tuning restores the baseline without changing the scaler.
