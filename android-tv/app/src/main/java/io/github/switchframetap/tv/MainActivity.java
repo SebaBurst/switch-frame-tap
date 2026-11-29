@@ -59,6 +59,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean enhance, releasingEnhancement;
     private Ui.Toggle enhanceToggle;
     private int sharpness, liteSaturation, liteContrast;
+    private final Runnable[] liteSteppers = new Runnable[3];
+    private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
     private EditText ip;
@@ -358,15 +360,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
 
         section(body, "DISPLAY");
+        actionRow(body, "Graphics presets", "Natural, Balanced, Quality or Performance", v -> chooseLitePreset());
         enhanceToggle = toggleRow(body, "Lite HD (experimental)", "GPU scaling and adaptive sharpening. Reconnects when changed.", enhance, value -> {
             enhance = value; prefs.edit().putBoolean("lite_hd", value).apply();
             stopEngine(); releaseEnhancement(); startEngine();
         });
-        toggleRow(body, "Automatic performance", "Reduce sharpening when rendering repeatedly misses its frame budget", prefs.getBoolean("lite_auto_quality", true), value -> {
+        liteAutoToggle = toggleRow(body, "Automatic performance", "Reduce sharpening when rendering repeatedly misses its frame budget", prefs.getBoolean("lite_auto_quality", true), value -> {
             prefs.edit().putBoolean("lite_auto_quality", value).apply();
             if (enhancement != null) enhancement.autoQuality(value);
         });
-        stepperRow(body, "Lite HD sharpness", "0 is natural; higher values accentuate fine details", 0, 60, 5, sharpness, value -> {
+        liteSteppers[0] = stepperRow(body, "Lite HD sharpness", "0 is natural; higher values accentuate fine details", 0, 60, 5, sharpness, value -> {
             sharpness = value; prefs.edit().putInt("lite_sharpness", value).apply();
             if (enhancement != null) enhancement.sharpness(value);
         });
@@ -375,19 +378,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             hud.setVisibility(value && engine != null ? View.VISIBLE : View.GONE);
         });
 
-        stepperRow(body, "Lite HD saturation", "100 preserves source colors", 80, 120, 5, liteSaturation, value -> {
+        liteSteppers[1] = stepperRow(body, "Lite HD saturation", "100 preserves source colors", 80, 120, 5, liteSaturation, value -> {
             liteSaturation = value; prefs.edit().putInt("lite_sat", value).apply();
             if (enhancement != null) enhancement.color(liteSaturation, liteContrast);
         });
-        stepperRow(body, "Lite HD contrast", "100 preserves source contrast", 85, 115, 5, liteContrast, value -> {
+        liteSteppers[2] = stepperRow(body, "Lite HD contrast", "100 preserves source contrast", 85, 115, 5, liteContrast, value -> {
             liteContrast = value; prefs.edit().putInt("lite_contrast", value).apply();
             if (enhancement != null) enhancement.color(liteSaturation, liteContrast);
         });
-        toggleRow(body, "Gradient dithering", "Subtle pattern to mask visible banding", prefs.getBoolean("lite_deband", false), value -> {
+        liteDebandToggle = toggleRow(body, "Gradient dithering", "Subtle pattern to mask visible banding", prefs.getBoolean("lite_deband", false), value -> {
             prefs.edit().putBoolean("lite_deband", value).apply();
             if (enhancement != null) enhancement.deband(value);
         });
-        toggleRow(body, "Artifact smoothing", "Light smoothing in flat regions; optional", prefs.getBoolean("lite_artifacts", false), value -> {
+        liteArtifactToggle = toggleRow(body, "Artifact smoothing", "Light smoothing in flat regions; optional", prefs.getBoolean("lite_artifacts", false), value -> {
             prefs.edit().putBoolean("lite_artifacts", value).apply();
             if (enhancement != null) enhancement.reduceArtifacts(value);
         });
@@ -959,7 +962,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     private interface OnStep { void changed(int value); }
     /** A number in steps, with minus and plus buttons. */
-    private void stepperRow(LinearLayout body, String label, String sub, int min, int max, int step, int value, OnStep changed) {
+    private Runnable stepperRow(LinearLayout body, String label, String sub, int min, int max, int step, int value, OnStep changed) {
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(12), dp(8), dp(12), dp(8));
         LinearLayout texts = new LinearLayout(this); texts.setOrientation(LinearLayout.VERTICAL);
@@ -982,6 +985,36 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         row.addView(number, new LinearLayout.LayoutParams(dp(52), -2));
         row.addView(plus, new LinearLayout.LayoutParams(dp(40), dp(38)));
         body.addView(row);
+        return () -> {
+            if ("Lite HD sharpness".equals(label)) now[0] = sharpness;
+            else if ("Lite HD saturation".equals(label)) now[0] = liteSaturation;
+            else if ("Lite HD contrast".equals(label)) now[0] = liteContrast;
+            number.setText(now[0] + "%");
+        };
+    }
+    private void chooseLitePreset() {
+        String[] names = {"Natural — source colors", "Balanced — recommended", "Quality — extra detail", "Performance — minimal GPU work"};
+        new android.app.AlertDialog.Builder(this).setTitle("Lite HD graphics preset")
+                .setItems(names, (dialog, choice) -> applyLitePreset(choice)).setNegativeButton("Cancel", null).show();
+    }
+    private void applyLitePreset(int choice) {
+        int[] strengths = {10, 25, 40, 0};
+        sharpness = strengths[choice]; liteSaturation = 100; liteContrast = 100;
+        boolean extra = choice == 2;
+        prefs.edit().putInt("lite_sharpness", sharpness).putInt("lite_sat", liteSaturation)
+                .putInt("lite_contrast", liteContrast).putBoolean("lite_deband", extra)
+                .putBoolean("lite_artifacts", extra).putBoolean("lite_auto_quality", true).apply();
+        for (Runnable update : liteSteppers) if (update != null) update.run();
+        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra);
+        if (enhancement != null) {
+            enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast);
+            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra);
+        }
+        if (!enhance) {
+            enhance = true; enhanceToggle.set(true); prefs.edit().putBoolean("lite_hd", true).apply();
+            stopEngine(); releaseEnhancement(); startEngine();
+        }
+        toast("Lite HD preset applied");
     }
     private final Runnable captureTimeout = this::stopListening;
     /** Wait for the controller button that Switch button i should take. */
