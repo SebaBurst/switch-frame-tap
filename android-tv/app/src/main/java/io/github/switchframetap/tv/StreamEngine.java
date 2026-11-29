@@ -206,8 +206,8 @@ final class StreamEngine {
     static final class RefusedException extends IOException {
         RefusedException(String message, Throwable cause) { super(message, cause); }
     }
-    private Transports.Tcp tcp(String host, int port) throws IOException {
-        Transports.Tcp tcp = new Transports.Tcp(); source = tcp;
+    private TcpTransport tcp(String host, int port) throws IOException {
+        TcpTransport tcp = new TcpTransport(); source = tcp;
         try {
             if (stopped) throw new IOException("Connection stopped");
             tcp.connect(host, port);

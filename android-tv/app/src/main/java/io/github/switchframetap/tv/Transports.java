@@ -8,42 +8,9 @@ import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.net.SocketTimeoutException;
 
 final class Transports {
     static final int VID = 0x1209, PID = 0x5f1e, PORT = 9950, BEACON = 9951;
-    static final class Tcp implements SftProtocol.Source {
-        private final Socket socket = new Socket();
-        private InputStream input;
-        private long lastReadNs;
-        private static final long IDLE_LIMIT_NS = 30_000_000_000L;
-        void connect(String host, int port) throws IOException {
-            socket.setTcpNoDelay(true);
-            socket.setKeepAlive(true);
-            socket.setSoTimeout(250);
-            socket.connect(new InetSocketAddress(host, port), 1800);
-            input = socket.getInputStream();
-            lastReadNs = System.nanoTime();
-        }
-        @Override public int read(byte[] data, int offset, int length) throws IOException {
-            try {
-                int n = input.read(data, offset, length);
-                if (n > 0) lastReadNs = System.nanoTime();
-                return n;
-            } catch (SocketTimeoutException e) {
-                if (System.nanoTime() - lastReadNs >= IDLE_LIMIT_NS)
-                    throw new IOException("Network stream inactive for 30 seconds", e);
-                return 0;
-            }
-        }
-        @Override public synchronized boolean request(byte[] message) {   // the receiver and the pad both write
-            try { socket.getOutputStream().write(message); return true; } catch (IOException e) { return false; }
-        }
-        @Override public void close() throws IOException { socket.close(); }
-    }
     static UsbDevice find(UsbManager manager) {
         for (UsbDevice d : manager.getDeviceList().values())
             if (d.getVendorId() == VID && d.getProductId() == PID) return d;
