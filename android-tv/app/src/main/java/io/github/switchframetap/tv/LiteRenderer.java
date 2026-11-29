@@ -136,7 +136,7 @@ final class LiteRenderer {
             "vec3 lo=min(c,min(min(a,b),min(d,e)));vec3 hi=max(c,max(max(a,b),max(d,e)));" +
             "vec3 avg=(a+b+d+e)*.25;vec3 detail=c-avg;" +
             "float span=max(max(hi.r-lo.r,hi.g-lo.g),hi.b-lo.b);" +
-            "float flat=1.-smoothstep(.025,.09,span);c=mix(c,avg,smoothAmount*flat);" +
+            "float flatWeight=1.-smoothstep(.025,.09,span);c=mix(c,avg,smoothAmount*flatWeight);" +
             "vec3 correction=clamp(detail,-(hi-lo)*.25,(hi-lo)*.25);" +
             "gl_FragColor=vec4(finishColor(c+strength*correction),1.);}";
     LiteRenderer(android.content.Context app, Surface window, int sharpness, boolean legacy) {
