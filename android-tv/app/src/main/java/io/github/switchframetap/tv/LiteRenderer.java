@@ -98,13 +98,13 @@ final class LiteRenderer {
     private final FloatBuffer vertices = ByteBuffer.allocateDirect(64)
             .order(ByteOrder.nativeOrder()).asFloatBuffer();
     private static final String VS =
-            "attribute vec2 aPos; attribute vec2 aUV; varying mediump vec2 uv; varying mediump vec2 rawUV; uniform mat4 transform;" +
+            "attribute vec2 aPos; attribute vec2 aUV; varying mediump vec2 uv; varying mediump vec2 rawUV; uniform mediump mat4 transform;" +
             "void main(){gl_Position=vec4(aPos,0.,1.);rawUV=aUV;uv=(transform*vec4(aUV,0.,1.)).xy;}";
     // Clamp the detail correction by local contrast to avoid ringing and clipped highlights.
     // This is a lightweight adaptive unsharp filter, not an implementation of FSR.
     private static final String FS =
             "#extension GL_OES_EGL_image_external : require\n" +
-            "precision mediump float; varying mediump vec2 uv; varying mediump vec2 rawUV; uniform samplerExternalOES frame; uniform mat4 transform;" +
+            "precision mediump float; varying mediump vec2 uv; varying mediump vec2 rawUV; uniform samplerExternalOES frame; uniform mediump mat4 transform;" +
             "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount; uniform float edgeScale; uniform vec2 sourceSize; uniform float bandFilter; uniform float gamma; uniform float warmth;" +
             "vec3 grade(vec3 c){float y=dot(c,vec3(.2126,.7152,.0722));vec3 v=clamp((mix(vec3(y),c,sat)-.5)*contrast+.5,0.,1.);if(abs(gamma-1.)>.001)v=pow(v,vec3(1./gamma));return clamp(v*vec3(1.+warmth,1.,1.-warmth),0.,1.);}" +
             "vec3 finishColor(vec3 c){float n=fract(dot(mod(gl_FragCoord.xy,vec2(8.)),vec2(.75487766,.56984029)))-.5;return clamp(grade(c)+vec3(n*noise/255.),0.,1.);}" +
