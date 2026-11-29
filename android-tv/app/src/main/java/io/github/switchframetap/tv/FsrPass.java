@@ -24,6 +24,9 @@ final class FsrPass {
         if(major<3 || (major==3 && version[0]<1)) throw new IllegalStateException("OpenGL ES 3.1 required");
         try {
             String common=asset(app,"ffx_a.h"), fsr=asset(app,"ffx_fsr1.h");
+            // GLSL ES does not permit implicit signed-to-unsigned assignment.
+            fsr=fsr.replace("con3[2]=con3[3]=0;", "con3[2]=con3[3]=AU1(0);")
+                   .replace("con[2]=0;", "con[2]=AU1(0);").replace("con[3]=0;", "con[3]=AU1(0);");
             String e="#define FSR_EASU_F 1\nuniform sampler2D InputTexture; uniform uvec4 con[4];\n"
                 +"AF4 FsrEasuRF(AF2 p){return textureGather(InputTexture,p,0);}\n"
                 +"AF4 FsrEasuGF(AF2 p){return textureGather(InputTexture,p,1);}\n"

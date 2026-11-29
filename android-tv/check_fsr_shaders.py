@@ -19,6 +19,10 @@ def expr(name):
 header = strings(expr("HEADER"))
 common = (amd / "ffx_a.h").read_text()
 fsr = (amd / "ffx_fsr1.h").read_text()
+# Mirror the exact runtime GLSL ES compatibility substitutions.
+for old, new in re.findall(r'\.replace\("([^"]+)", "([^"]+)"\)', java):
+    assert old in fsr, old
+    fsr = fsr.replace(old, new)
 with tempfile.TemporaryDirectory() as tmp:
     for name, stage, source in [
         ("vertex", "vert", strings(expr("VS"))),
