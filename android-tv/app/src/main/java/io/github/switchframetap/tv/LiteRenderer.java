@@ -24,6 +24,10 @@ final class LiteRenderer {
     private final HandlerThread thread = new HandlerThread("sft-lite-gl");
     private Handler handler;
     private volatile boolean closed;
+    private Ready callback;
+    private boolean failed;
+    private volatile long presentedNs;
+    long lastPresentedNs() { return presentedNs; }
     private volatile float strength;
     private volatile int sourceWidth = 1280, sourceHeight = 720;
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
@@ -61,6 +65,7 @@ final class LiteRenderer {
     void sharpness(int value) { strength = Math.max(0, Math.min(60, value)) / 30f; }
     void sourceSize(int w, int h) { if (w >= 16 && h >= 16) { sourceWidth = w; sourceHeight = h; } }
     void start(Ready ready) {
+        callback = ready;
         thread.start(); handler = new Handler(thread.getLooper());
         handler.post(() -> {
             if (closed) return;
@@ -104,9 +109,13 @@ final class LiteRenderer {
         texture = new SurfaceTexture(tex);
         input = new Surface(texture);
         texture.setOnFrameAvailableListener(t -> {
-            if (!closed) {
+            if (!closed && !failed) {
                 try { draw(); }
-                catch (RuntimeException error) { android.util.Log.e("SFT-TV","Lite HD render",error); }
+                catch (RuntimeException error) {
+                    failed = true;
+                    android.util.Log.e("SFT-TV","Lite HD render",error);
+                    callback.accept(null, error.toString());
+                }
             }
         }, handler);
     }
@@ -133,10 +142,13 @@ final class LiteRenderer {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program,"frame"),0);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
         require(EGL14.eglSwapBuffers(display,output),"EGL swap");
+        presentedNs = System.nanoTime();
     }
-    void close() {
+    void close(Runnable done) {
         closed=true;
-        if(handler!=null) handler.post(()->{cleanup();thread.quitSafely();});
+        if(handler!=null) handler.post(()->{
+            try { cleanup(); } finally { thread.quitSafely(); done.run(); }
+        }); else done.run();
     }
     private void cleanup() {
         if(texture!=null){texture.setOnFrameAvailableListener(null);texture.release();texture=null;}

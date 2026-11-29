@@ -55,7 +55,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView picture;
     private LiteRenderer enhancement;
     private Surface enhancedInput;
-    private boolean enhance;
+    private boolean enhance, releasingEnhancement;
+    private Ui.Toggle enhanceToggle;
     private int sharpness;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
@@ -353,7 +354,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
 
         section(body, "DISPLAY");
-        toggleRow(body, "Lite HD (experimental)", "GPU scaling and adaptive sharpening. Reconnects when changed.", enhance, value -> {
+        enhanceToggle = toggleRow(body, "Lite HD (experimental)", "GPU scaling and adaptive sharpening. Reconnects when changed.", enhance, value -> {
             enhance = value; prefs.edit().putBoolean("lite_hd", value).apply();
             stopEngine(); releaseEnhancement(); startEngine();
         });
@@ -628,15 +629,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stopEngine(); setMessage(""); updateHome();
     }
     private void startEngine() {
-        if (!requested || !resumed || !surfaceReady || engine != null) return;
+        if (!requested || !resumed || !surfaceReady || engine != null || releasingEnhancement) return;
         if (enhance && enhancedInput == null) {
             if (enhancement == null) {
+                // Limit GPU work on 4K TVs; SurfaceFlinger scales the Full HD buffer.
+                picture.getHolder().setFixedSize(1920, 1080);
                 final LiteRenderer renderer = new LiteRenderer(picture.getHolder().getSurface(), sharpness);
                 enhancement = renderer;
                 renderer.start((input, error) -> handler.post(() -> {
                     if (enhancement != renderer) return;
                     if (error != null) {
-                        releaseEnhancement(); enhance = false;
+                        stopEngine(); enhance = false; releaseEnhancement();
                         prefs.edit().putBoolean("lite_hd", false).apply();
                         toast("Lite HD unavailable; using original video");
                     } else enhancedInput = input;
@@ -748,7 +751,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (engine != null) {
                 StreamStats s = engine.stats;
                 long now = System.nanoTime();
-                boolean active = s.lastRenderedNs > 0 && now - s.lastRenderedNs < 1_500_000_000L;
+                long shownAt = enhancement == null ? s.lastRenderedNs : enhancement.lastPresentedNs();
+                boolean active = s.lastRenderedNs > 0 && shownAt > 0 && now - shownAt < 1_500_000_000L;
                 showVideo(active);
                 fitPicture();
                 double seconds = (now - sampledNs) / 1_000_000_000.0;
@@ -785,7 +789,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (fitH > root.getHeight()) { fitH = root.getHeight(); fitW = (int)(fitH * ratio); }
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)picture.getLayoutParams();
         if (lp.width != fitW || lp.height != fitH) { lp.width = fitW; lp.height = fitH; picture.setLayoutParams(lp); }
-        if (enhancement != null && engine != null) enhancement.sourceSize(w, h);
+        if (enhancement != null && engine != null && engine.stats.width >= 16 && engine.stats.height >= 16)
+            enhancement.sourceSize(engine.stats.width, engine.stats.height);
     }
 
     /* ---- keys and lifecycle ------------------------------------------------- */
@@ -1003,7 +1008,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceDestroyed(SurfaceHolder holder) { surfaceReady = false; stopEngine(); releaseEnhancement(); }
     private void releaseEnhancement() {
         LiteRenderer old = enhancement; enhancement = null; enhancedInput = null;
-        if (old != null) old.close();
+        if (old != null) {
+            releasingEnhancement = true;
+            old.close(() -> handler.post(() -> {
+                releasingEnhancement = false;
+                if (isFinishing() || isDestroyed()) return;
+                picture.getHolder().setSizeFromLayout();
+                startEngine();
+            }));
+        }
     }
     @Override public void onWindowFocusChanged(boolean focus) { super.onWindowFocusChanged(focus); if (focus) immersive(); padSync(); }
     private void immersive() {
