@@ -30,7 +30,8 @@ final class LiteRenderer {
     long lastPresentedNs() { return presentedNs; }
     private volatile float strength;
     private volatile float saturation = 1f, contrast = 1f;
-    private volatile boolean deband;
+    private volatile boolean deband, edgeScale;
+    void edgeScale(boolean value) { edgeScale = value; }
     private volatile boolean reduceArtifacts;
     private volatile boolean reduced;
     private volatile long presentedFrames;
@@ -38,7 +39,7 @@ final class LiteRenderer {
     void color(int sat, int con) { saturation = Math.max(80, Math.min(120, sat))/100f; contrast = Math.max(85, Math.min(115, con))/100f; }
     void deband(boolean value) { deband = value; }
     void reduceArtifacts(boolean value) { reduceArtifacts = value; }
-    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, reduced ? "bilinear" : "enhanced", presentedFrames); }
+    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, reduced ? "bilinear fallback" : "enhanced", presentedFrames); }
     private volatile boolean autoQuality = true;
     private float quality = 1f;
     private long sampleStart;
@@ -73,10 +74,23 @@ final class LiteRenderer {
     private static final String FS =
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float; varying vec2 uv; uniform samplerExternalOES frame;" +
-            "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount;" +
+            "uniform vec2 pixel; uniform float strength; uniform float sat; uniform float contrast; uniform float noise; uniform float smoothAmount; uniform float edgeScale; uniform vec2 sourceSize;" +
             "vec3 grade(vec3 c){float y=dot(c,vec3(.2126,.7152,.0722));return clamp((mix(vec3(y),c,sat)-.5)*contrast+.5,0.,1.);}" +
             "vec3 finishColor(vec3 c){float n=fract(dot(mod(gl_FragCoord.xy,vec2(8.)),vec2(.75487766,.56984029)))-.5;return clamp(grade(c)+vec3(n*noise/255.),0.,1.);}" +
-            "void main(){vec3 c=texture2D(frame,uv).rgb;if(strength<=0.001 && smoothAmount<=0.001){gl_FragColor=vec4(finishColor(c),1.);return;}" +
+            // Edge-directed interpolation of the four texel centers. Prefer the diagonal
+            // with the smaller luminance difference; blend with ordinary bilinear near flats.
+            // Independent spatial filter, not AMD FSR.
+            "float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}" +
+            "vec3 reconstruct(vec2 t){vec3 linear=texture2D(frame,t).rgb;if(edgeScale<.5)return linear;" +
+            "vec2 p=t*sourceSize-.5;vec2 f=fract(p);vec2 o=(floor(p)+.5)/sourceSize;" +
+            "vec3 a=texture2D(frame,o).rgb;vec3 b=texture2D(frame,o+vec2(pixel.x,0.)).rgb;" +
+            "vec3 c=texture2D(frame,o+vec2(0.,pixel.y)).rgb;vec3 d=texture2D(frame,o+pixel).rgb;" +
+            "float ad=abs(lum(a)-lum(d));float bc=abs(lum(b)-lum(c));" +
+            "vec3 diag1=f.x>=f.y?a*(1.-f.x)+b*(f.x-f.y)+d*f.y:a*(1.-f.y)+c*(f.y-f.x)+d*f.x;" +
+            "vec3 diag2=f.x+f.y<=1.?a*(1.-f.x-f.y)+b*f.x+c*f.y:b*(1.-f.y)+c*(1.-f.x)+d*(f.x+f.y-1.);" +
+            "float weight=smoothstep(.03,.18,abs(ad-bc));vec3 directed=ad<bc?diag1:diag2;" +
+            "return mix(linear,directed,weight*.8);}" +
+            "void main(){vec3 c=reconstruct(uv);if(strength<=0.001 && smoothAmount<=0.001){gl_FragColor=vec4(finishColor(c),1.);return;}" +
             "vec3 a=texture2D(frame,uv+vec2(pixel.x,0.)).rgb;" +
             "vec3 b=texture2D(frame,uv-vec2(pixel.x,0.)).rgb;" +
             "vec3 d=texture2D(frame,uv+vec2(0.,pixel.y)).rgb;" +
@@ -169,6 +183,12 @@ final class LiteRenderer {
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"pixel"),1f/sourceWidth,1f/sourceHeight);
         float q = autoQuality ? quality : 1f;
         reduced = q == 0f;
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"sourceSize"),sourceWidth,sourceHeight);
+        // SurfaceTexture may crop the image; avoid the texel-center reconstruction
+        // if its transform does not describe a full-size, axis-aligned texture.
+        boolean fullTexture = Math.abs(Math.abs(matrix[0])-1f)<.002f && Math.abs(Math.abs(matrix[5])-1f)<.002f
+                && Math.abs(matrix[1])<.002f && Math.abs(matrix[4])<.002f;
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"edgeScale"),edgeScale && fullTexture ? q : 0f);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength*q);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"sat"),saturation);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"contrast"),contrast);

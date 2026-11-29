@@ -60,7 +60,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private Ui.Toggle enhanceToggle;
     private int sharpness, liteSaturation, liteContrast;
     private final Runnable[] liteSteppers = new Runnable[3];
-    private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle;
+    private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle, liteEdgeToggle;
     private TextView hud, title, detail, note, ipLabel;
     private Ui.Ring ring;
     private EditText ip;
@@ -386,6 +386,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             liteContrast = value; prefs.edit().putInt("lite_contrast", value).apply();
             if (enhancement != null) enhancement.color(liteSaturation, liteContrast);
         });
+        liteEdgeToggle = toggleRow(body, "Edge-aware scaling (experimental)", "Reconstruct diagonal edges; more GPU work than bilinear", prefs.getBoolean("lite_edge_scale", false), value -> {
+            prefs.edit().putBoolean("lite_edge_scale", value).apply();
+            if (enhancement != null) enhancement.edgeScale(value);
+        });
         liteDebandToggle = toggleRow(body, "Gradient dithering", "Subtle pattern to mask visible banding", prefs.getBoolean("lite_deband", false), value -> {
             prefs.edit().putBoolean("lite_deband", value).apply();
             if (enhancement != null) enhancement.deband(value);
@@ -666,6 +670,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 enhancement = renderer;
                 renderer.autoQuality(prefs.getBoolean("lite_auto_quality", true));
                 renderer.color(liteSaturation, liteContrast);
+                renderer.edgeScale(prefs.getBoolean("lite_edge_scale", false));
                 renderer.deband(prefs.getBoolean("lite_deband", false));
                 renderer.reduceArtifacts(prefs.getBoolean("lite_artifacts", false));
                 renderer.start((input, error) -> handler.post(() -> {
@@ -1003,12 +1008,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean extra = choice == 2;
         prefs.edit().putInt("lite_sharpness", sharpness).putInt("lite_sat", liteSaturation)
                 .putInt("lite_contrast", liteContrast).putBoolean("lite_deband", extra)
-                .putBoolean("lite_artifacts", extra).putBoolean("lite_auto_quality", true).apply();
+                .putBoolean("lite_artifacts", extra).putBoolean("lite_edge_scale", extra).putBoolean("lite_auto_quality", true).apply();
         for (Runnable update : liteSteppers) if (update != null) update.run();
-        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra);
+        liteAutoToggle.set(true); liteDebandToggle.set(extra); liteArtifactToggle.set(extra); liteEdgeToggle.set(extra);
         if (enhancement != null) {
             enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast);
-            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra);
+            enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra);
         }
         if (!enhance) {
             enhance = true; enhanceToggle.set(true); prefs.edit().putBoolean("lite_hd", true).apply();
