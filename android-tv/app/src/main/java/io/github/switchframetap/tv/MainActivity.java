@@ -59,6 +59,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean enhance, releasingEnhancement;
     private Ui.Toggle enhanceToggle;
     private int sharpness, liteSaturation, liteContrast, liteGamma, liteWarmth;
+    private int liteOutput;
+    private int outputHeight() {
+        if (liteOutput == 720 || liteOutput == 1080) return liteOutput;
+        android.view.Display d = getWindowManager().getDefaultDisplay();
+        return Math.min(d.getMode().getPhysicalWidth(), d.getMode().getPhysicalHeight()) < 1080 ? 720 : 1080;
+    }
+    private void chooseLiteOutput() {
+        String[] names = {"Automatic (up to 1080p)", "720p", "1080p"};
+        int selected = liteOutput == 720 ? 1 : liteOutput == 1080 ? 2 : 0;
+        new android.app.AlertDialog.Builder(this).setTitle("Lite HD output resolution")
+            .setSingleChoiceItems(names, selected, (dialog, which) -> {
+                dialog.dismiss(); int value = which == 1 ? 720 : which == 2 ? 1080 : 0;
+                if (value == liteOutput) return;
+                liteOutput = value; prefs.edit().putInt("lite_output", value).apply();
+                if (enhance) { stopEngine(); releaseEnhancement(); startEngine(); }
+                toast("Lite HD output: " + outputHeight() + "p");
+            }).setNegativeButton("Cancel", null).show();
+    }
     private final Runnable[] liteSteppers = new Runnable[5];
     private Ui.Toggle liteAutoToggle, liteDebandToggle, liteArtifactToggle, liteEdgeToggle, liteBandToggle;
     private TextView hud, title, detail, note, ipLabel;
@@ -122,6 +140,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stable = prefs.getBoolean("stable_audio", false);
         stats = prefs.getBoolean("stats", false);
         enhance = prefs.getBoolean("lite_hd", tvDefault());
+        liteOutput = prefs.getInt("lite_output", 1080);
         sharpness = Math.max(0, Math.min(60, prefs.getInt("lite_sharpness", 25)));
         liteSaturation = Math.max(80, Math.min(120, prefs.getInt("lite_sat", 100)));
         liteContrast = Math.max(85, Math.min(115, prefs.getInt("lite_contrast", 100)));
@@ -363,6 +382,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
 
         section(body, "DISPLAY");
+        actionRow(body, "Output resolution", "Automatic, 720p or 1080p", v -> chooseLiteOutput());
         actionRow(body, "Graphics presets", "Natural, Balanced, Quality or Performance", v -> chooseLitePreset());
         enhanceToggle = toggleRow(body, "Lite HD (experimental)", "GPU scaling and adaptive sharpening. Reconnects when changed.", enhance, value -> {
             enhance = value; prefs.edit().putBoolean("lite_hd", value).apply();
@@ -548,7 +568,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void copyPicture() {
         if (Build.VERSION.SDK_INT < 24 || engine == null) return;
         int w = engine.stats.width, h = engine.stats.height;
-        if (enhancedInput != null && w >= 16 && h >= 16) { w = 1920; h = Math.round(1920f * engine.stats.height / engine.stats.width); }
+        if (enhancedInput != null && w >= 16 && h >= 16) { w = outputHeight() * 16 / 9; h = Math.round((float)w * engine.stats.height / engine.stats.width); }
         if (w < 16 || h < 16) return;
         final Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         try {
@@ -691,7 +711,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (enhance && enhancedInput == null) {
             if (enhancement == null) {
                 // Limit GPU work on 4K TVs; SurfaceFlinger scales the Full HD buffer.
-                picture.getHolder().setFixedSize(1920, 1080);
+                int outputHeight = outputHeight();
+                picture.getHolder().setFixedSize(outputHeight * 16 / 9, outputHeight);
                 final LiteRenderer renderer = new LiteRenderer(this, picture.getHolder().getSurface(), sharpness);
                 enhancement = renderer;
                 renderer.autoQuality(prefs.getBoolean("lite_auto_quality", true));

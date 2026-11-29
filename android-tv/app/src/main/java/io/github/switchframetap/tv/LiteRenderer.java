@@ -51,19 +51,26 @@ final class LiteRenderer {
     void color(int sat, int con) { saturation = Math.max(80, Math.min(120, sat))/100f; contrast = Math.max(85, Math.min(115, con))/100f; }
     void deband(boolean value) { deband = value; }
     void reduceArtifacts(boolean value) { reduceArtifacts = value; }
-    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, fsrActive ? "AMD FSR 1" : fsrWanted ? "FSR " + fsrStatus : reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
+    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD %dx%d · %.1f ms submit · %s · %d frames", outputWidth, outputHeight, renderMs, fsrActive ? "AMD FSR 1" : fsrWanted ? "FSR " + fsrStatus : reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
     private volatile boolean autoQuality = true;
     private float quality = 1f;
     private long sampleStart;
-    private int slowFrames, sampleFrames;
+    private int slowFrames, sampleFrames, healthyWindows;
+    private long retryAfterNs;
+    private volatile int outputWidth, outputHeight;
     void autoQuality(boolean enabled) { autoQuality = enabled; }
     private void sample(long elapsed, long now) {
-        if (!autoQuality) { quality = 1f; sampleStart = 0; sampleFrames = slowFrames = 0; return; }
+        if (!autoQuality) { quality = 1f; sampleStart = 0; sampleFrames = slowFrames = healthyWindows = 0; retryAfterNs = 0; return; }
         if (sampleStart == 0) sampleStart = now;
         sampleFrames++; if (elapsed > 20_000_000L) slowFrames++;
         if (now - sampleStart >= 2_000_000_000L) {
-            if (sampleFrames >= 20 && slowFrames * 3 > sampleFrames) quality = 0f;
-            // Remain in low-cost mode until reconnect; avoids repeated oscillations.
+            if (sampleFrames >= 20) {
+                if (slowFrames * 3 > sampleFrames) {
+                    quality = 0f; healthyWindows = 0; retryAfterNs = now + 30_000_000_000L;
+                } else if (quality == 0f && slowFrames * 10 <= sampleFrames && now >= retryAfterNs) {
+                    if (++healthyWindows >= 3) { quality = 1f; healthyWindows = 0; }
+                } else healthyWindows = 0;
+            } else healthyWindows = 0;
             sampleStart = now; sampleFrames = slowFrames = 0;
         }
     }
@@ -198,6 +205,7 @@ final class LiteRenderer {
         EGL14.eglQuerySurface(display,output,EGL14.EGL_WIDTH,size,0); int w=size[0];
         EGL14.eglQuerySurface(display,output,EGL14.EGL_HEIGHT,size,0); int h=size[0];
         if(w<=0||h<=0)return;
+        outputWidth = w; outputHeight = h;
         float q = autoQuality ? quality : 1f;
         fsrActive = false;
         if (!fsrWanted) fsrStatus = "off";
