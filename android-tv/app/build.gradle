@@ -3,6 +3,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'io.github.switchframetap.tv'
     compileSdk 34
+    sourceSets.main.assets.srcDir rootProject.file('../third_party/fsr1')
     defaultConfig {
         applicationId 'io.github.switchframetap.tv'
         minSdk 23

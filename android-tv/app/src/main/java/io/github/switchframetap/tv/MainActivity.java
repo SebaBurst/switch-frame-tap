@@ -387,6 +387,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             liteContrast = value; prefs.edit().putInt("lite_contrast", value).apply();
             if (enhancement != null) enhancement.color(liteSaturation, liteContrast);
         });
+        toggleRow(body, "AMD FSR 1 (experimental)", "EASU + RCAS; needs OpenGL ES 3.1. Falls back on unsupported TVs.", prefs.getBoolean("lite_fsr", false), value -> {
+            prefs.edit().putBoolean("lite_fsr", value).apply();
+            if (enhancement != null) enhancement.fsr(value);
+        });
         liteEdgeToggle = toggleRow(body, "Edge-aware scaling (experimental)", "Reconstruct diagonal edges; more GPU work than bilinear", prefs.getBoolean("lite_edge_scale", false), value -> {
             prefs.edit().putBoolean("lite_edge_scale", value).apply();
             if (enhancement != null) enhancement.edgeScale(value);
@@ -667,10 +671,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (enhancement == null) {
                 // Limit GPU work on 4K TVs; SurfaceFlinger scales the Full HD buffer.
                 picture.getHolder().setFixedSize(1920, 1080);
-                final LiteRenderer renderer = new LiteRenderer(picture.getHolder().getSurface(), sharpness);
+                final LiteRenderer renderer = new LiteRenderer(this, picture.getHolder().getSurface(), sharpness);
                 enhancement = renderer;
                 renderer.autoQuality(prefs.getBoolean("lite_auto_quality", true));
                 renderer.color(liteSaturation, liteContrast);
+                renderer.fsr(prefs.getBoolean("lite_fsr", false));
                 renderer.edgeScale(prefs.getBoolean("lite_edge_scale", false));
                 renderer.deband(prefs.getBoolean("lite_deband", false));
                 renderer.reduceArtifacts(prefs.getBoolean("lite_artifacts", false));

@@ -21,6 +21,11 @@ import java.nio.FloatBuffer;
 final class LiteRenderer {
     interface Ready { void accept(Surface input, String error); }
     private final Surface window;
+    private final android.content.Context app;
+    private FsrPass fsr;
+    private volatile boolean fsrWanted, fsrActive;
+    private boolean fsrFailed;
+    void fsr(boolean value) { fsrWanted = value; }
     private final HandlerThread thread = new HandlerThread("sft-lite-gl");
     private Handler handler;
     private volatile boolean closed;
@@ -40,7 +45,7 @@ final class LiteRenderer {
     void color(int sat, int con) { saturation = Math.max(80, Math.min(120, sat))/100f; contrast = Math.max(85, Math.min(115, con))/100f; }
     void deband(boolean value) { deband = value; }
     void reduceArtifacts(boolean value) { reduceArtifacts = value; }
-    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
+    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, fsrActive ? "AMD FSR 1" : reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
     private volatile boolean autoQuality = true;
     private float quality = 1f;
     private long sampleStart;
@@ -102,8 +107,8 @@ final class LiteRenderer {
             "float flat=1.-smoothstep(.025,.09,span);c=mix(c,avg,smoothAmount*flat);" +
             "vec3 correction=clamp(detail,-(hi-lo)*.25,(hi-lo)*.25);" +
             "gl_FragColor=vec4(finishColor(c+strength*correction),1.);}";
-    LiteRenderer(Surface window, int sharpness) {
-        this.window = window; sharpness(sharpness);
+    LiteRenderer(android.content.Context app, Surface window, int sharpness) {
+        this.app = app.getApplicationContext(); this.window = window; sharpness(sharpness);
         vertices.put(new float[]{-1,-1,0,0, 1,-1,1,0, -1,1,0,1, 1,1,1,1}).position(0);
     }
     void sharpness(int value) { strength = Math.max(0, Math.min(60, value)) / 30f; }
@@ -125,13 +130,19 @@ final class LiteRenderer {
         require(display != EGL14.EGL_NO_DISPLAY, "EGL display");
         int[] version = new int[2];
         require(EGL14.eglInitialize(display, version, 0, version, 1), "EGL initialize");
-        int[] attrs = {EGL14.EGL_RENDERABLE_TYPE,EGL14.EGL_OPENGL_ES2_BIT,
+        int[] attrs = {EGL14.EGL_RENDERABLE_TYPE,EGL14.EGL_OPENGL_ES2_BIT | 0x40,
                 EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT,EGL14.EGL_RED_SIZE,8,
                 EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_NONE};
         EGLConfig[] configs = new EGLConfig[1];
-        require(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, size, 0) && size[0] > 0, "EGL config");
-        context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
-                new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION,2,EGL14.EGL_NONE},0);
+        if (EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, size, 0) && size[0] > 0)
+            context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
+                    new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION,3,EGL14.EGL_NONE},0);
+        if (context == EGL14.EGL_NO_CONTEXT) {
+            attrs[1] = EGL14.EGL_OPENGL_ES2_BIT;
+            require(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, size, 0) && size[0] > 0, "EGL config");
+            context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
+                    new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION,2,EGL14.EGL_NONE},0);
+        }
         require(context != EGL14.EGL_NO_CONTEXT, "EGL context");
         output = EGL14.eglCreateWindowSurface(display, configs[0], window, new int[]{EGL14.EGL_NONE},0);
         require(output != EGL14.EGL_NO_SURFACE, "EGL window");
@@ -175,6 +186,29 @@ final class LiteRenderer {
         EGL14.eglQuerySurface(display,output,EGL14.EGL_WIDTH,size,0); int w=size[0];
         EGL14.eglQuerySurface(display,output,EGL14.EGL_HEIGHT,size,0); int h=size[0];
         if(w<=0||h<=0)return;
+        float q = autoQuality ? quality : 1f;
+        fsrActive = false;
+        if (fsrWanted && !fsrFailed && q > 0f && sourceWidth <= w && sourceHeight <= h) {
+            try {
+                if (fsr == null) fsr = new FsrPass(app);
+                fsr.prepare(sourceWidth, sourceHeight, w, h);
+                renderSource(sourceWidth, sourceHeight, 0f);
+                fsr.finish(strength);
+                fsrActive = true;
+            } catch (RuntimeException error) {
+                fsrFailed = true;
+                android.util.Log.w("SFT-TV", "FSR unavailable; using lightweight scaler", error);
+                if (fsr != null) { fsr.close(); fsr = null; }
+            } finally { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0); }
+        }
+        if (!fsrActive) renderSource(w,h,q);
+        require(EGL14.eglSwapBuffers(display,output),"EGL swap");
+        presentedNs = System.nanoTime();
+        presentedFrames++;
+        renderMs = renderMs * .9 + (presentedNs - started) / 1_000_000.0 * .1;
+        sample(presentedNs - started, presentedNs);
+    }
+    private void renderSource(int w, int h, float q) {
         GLES20.glViewport(0,0,w,h); GLES20.glUseProgram(program);
         int pos=GLES20.glGetAttribLocation(program,"aPos"), uv=GLES20.glGetAttribLocation(program,"aUV");
         vertices.position(0); GLES20.glVertexAttribPointer(pos,2,GLES20.GL_FLOAT,false,16,vertices);
@@ -182,7 +216,6 @@ final class LiteRenderer {
         GLES20.glEnableVertexAttribArray(pos); GLES20.glEnableVertexAttribArray(uv);
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program,"transform"),1,false,matrix,0);
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"pixel"),1f/sourceWidth,1f/sourceHeight);
-        float q = autoQuality ? quality : 1f;
         reduced = q == 0f;
         GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"sourceSize"),sourceWidth,sourceHeight);
         // SurfaceTexture may crop the image; avoid the texel-center reconstruction
@@ -199,11 +232,6 @@ final class LiteRenderer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program,"frame"),0);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
-        require(EGL14.eglSwapBuffers(display,output),"EGL swap");
-        presentedNs = System.nanoTime();
-        presentedFrames++;
-        renderMs = renderMs * .9 + (presentedNs - started) / 1_000_000.0 * .1;
-        sample(presentedNs - started, presentedNs);
     }
     void close(Runnable done) {
         closed=true;
@@ -212,6 +240,7 @@ final class LiteRenderer {
         }); else done.run();
     }
     private void cleanup() {
+        if (fsr != null) { fsr.close(); fsr = null; }
         if(texture!=null){texture.setOnFrameAvailableListener(null);texture.release();texture=null;}
         if(input!=null){input.release();input=null;}
         if(display!=EGL14.EGL_NO_DISPLAY){
