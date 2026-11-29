@@ -29,9 +29,17 @@ final class LiteRenderer {
     void fsr(boolean value) { fsrWanted = value; }
     private final HandlerThread thread = new HandlerThread("sft-lite-gl");
     private Handler handler;
+    private HandlerThread notificationThread;
+    private final java.util.concurrent.atomic.AtomicBoolean drawPending = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicLong notifications = new java.util.concurrent.atomic.AtomicLong();
+    private long lastTextureTimestamp = Long.MIN_VALUE;
+    private volatile long duplicateFrames;
+    private volatile int posLocation, uvLocation;
+    private final java.util.Map<String,Integer> uniforms = new java.util.HashMap<>();
+    private int uniform(String name) { return uniforms.get(name); }
     private volatile boolean closed;
     private Ready callback;
-    private boolean failed;
+    private volatile boolean failed;
     private volatile long presentedNs;
     long lastPresentedNs() { return presentedNs; }
     long submittedFrames() { return presentedFrames; }
@@ -51,7 +59,7 @@ final class LiteRenderer {
     void color(int sat, int con) { saturation = Math.max(80, Math.min(120, sat))/100f; contrast = Math.max(85, Math.min(115, con))/100f; }
     void deband(boolean value) { deband = value; }
     void reduceArtifacts(boolean value) { reduceArtifacts = value; }
-    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD %dx%d · %.1f ms submit · %s · %d frames", outputWidth, outputHeight, renderMs, fsrActive ? "AMD FSR 1" : fsrWanted ? "FSR " + fsrStatus : reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
+    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD %dx%d · %.1f ms submit · %s · %d frames · %d duplicate callbacks", outputWidth, outputHeight, renderMs, fsrActive ? "AMD FSR 1" : fsrWanted ? "FSR " + fsrStatus : reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames, duplicateFrames); }
     private volatile boolean autoQuality = true;
     private float quality = 1f;
     private long sampleStart;
@@ -174,6 +182,10 @@ final class LiteRenderer {
         GLES20.glDeleteShader(vs); GLES20.glDeleteShader(fs);
         GLES20.glGetProgramiv(program,GLES20.GL_LINK_STATUS,size,0);
         require(size[0] != 0, GLES20.glGetProgramInfoLog(program));
+        posLocation=GLES20.glGetAttribLocation(program,"aPos");
+        uvLocation=GLES20.glGetAttribLocation(program,"aUV");
+        for(String name:new String[]{"transform","pixel","sourceSize","edgeScale","strength","sat","contrast","gamma","warmth","bandFilter","noise","smoothAmount","frame"})
+            uniforms.put(name,GLES20.glGetUniformLocation(program,name));
         GLES20.glGenTextures(1,size,0); tex = size[0];
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR);
@@ -182,16 +194,28 @@ final class LiteRenderer {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE);
         texture = new SurfaceTexture(tex);
         input = new Surface(texture);
+        notificationThread = new HandlerThread("sft-frame-notify");
+        notificationThread.start();
         texture.setOnFrameAvailableListener(t -> {
-            if (!closed && !failed) {
-                try { draw(); }
-                catch (RuntimeException error) {
-                    failed = true;
-                    android.util.Log.e("SFT-TV","Lite HD render",error);
-                    callback.accept(null, error.toString());
-                }
+            notifications.incrementAndGet();
+            scheduleDraw();
+        }, new Handler(notificationThread.getLooper()));
+    }
+    private void scheduleDraw() {
+        if (closed || failed || !drawPending.compareAndSet(false,true)) return;
+        if (!handler.post(() -> {
+            long observed = notifications.get();
+            try {
+                if (!closed && !failed) draw();
+            } catch (RuntimeException error) {
+                failed = true;
+                android.util.Log.e("SFT-TV","Lite HD render",error);
+                callback.accept(null,error.toString());
+            } finally {
+                drawPending.set(false);
+                if (notifications.get() != observed) scheduleDraw();
             }
-        }, handler);
+        })) drawPending.set(false);
     }
     private int shader(int kind,String text) {
         int id=GLES20.glCreateShader(kind); GLES20.glShaderSource(id,text); GLES20.glCompileShader(id);
@@ -201,7 +225,11 @@ final class LiteRenderer {
     }
     private void draw() {
         long started = System.nanoTime();
-        texture.updateTexImage(); texture.getTransformMatrix(matrix);
+        texture.updateTexImage();
+        long timestamp = texture.getTimestamp();
+        if (timestamp == lastTextureTimestamp) { duplicateFrames++; return; }
+        lastTextureTimestamp = timestamp;
+        texture.getTransformMatrix(matrix);
         EGL14.eglQuerySurface(display,output,EGL14.EGL_WIDTH,size,0); int w=size[0];
         EGL14.eglQuerySurface(display,output,EGL14.EGL_HEIGHT,size,0); int h=size[0];
         if(w<=0||h<=0)return;
@@ -234,30 +262,30 @@ final class LiteRenderer {
     }
     private void renderSource(int w, int h, float q, float bandQuality) {
         GLES20.glViewport(0,0,w,h); GLES20.glUseProgram(program);
-        int pos=GLES20.glGetAttribLocation(program,"aPos"), uv=GLES20.glGetAttribLocation(program,"aUV");
+        int pos=posLocation, uv=uvLocation;
         vertices.position(0); GLES20.glVertexAttribPointer(pos,2,GLES20.GL_FLOAT,false,16,vertices);
         vertices.position(2); GLES20.glVertexAttribPointer(uv,2,GLES20.GL_FLOAT,false,16,vertices);
         GLES20.glEnableVertexAttribArray(pos); GLES20.glEnableVertexAttribArray(uv);
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program,"transform"),1,false,matrix,0);
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"pixel"),1f/sourceWidth,1f/sourceHeight);
+        GLES20.glUniformMatrix4fv(uniform("transform"),1,false,matrix,0);
+        GLES20.glUniform2f(uniform("pixel"),1f/sourceWidth,1f/sourceHeight);
         reduced = q == 0f;
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(program,"sourceSize"),sourceWidth,sourceHeight);
+        GLES20.glUniform2f(uniform("sourceSize"),sourceWidth,sourceHeight);
         // SurfaceTexture may crop the image; avoid the texel-center reconstruction
         // if its transform does not describe a full-size, axis-aligned texture.
         boolean fullTexture = Math.abs(Math.abs(matrix[0])-1f)<.002f && Math.abs(Math.abs(matrix[5])-1f)<.002f
                 && Math.abs(matrix[1])<.002f && Math.abs(matrix[4])<.002f;
         edgeActive = edgeScale && fullTexture && q > 0f;
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"edgeScale"),edgeActive ? q : 0f);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength*q);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"sat"),saturation);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"contrast"),contrast);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"gamma"),gamma);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"warmth"),warmth);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"bandFilter"),advancedDeband ? bandQuality : 0f);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"noise"),deband ? q : 0f);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"smoothAmount"),reduceArtifacts ? .35f*q : 0f);
+        GLES20.glUniform1f(uniform("edgeScale"),edgeActive ? q : 0f);
+        GLES20.glUniform1f(uniform("strength"),strength*q);
+        GLES20.glUniform1f(uniform("sat"),saturation);
+        GLES20.glUniform1f(uniform("contrast"),contrast);
+        GLES20.glUniform1f(uniform("gamma"),gamma);
+        GLES20.glUniform1f(uniform("warmth"),warmth);
+        GLES20.glUniform1f(uniform("bandFilter"),advancedDeband ? bandQuality : 0f);
+        GLES20.glUniform1f(uniform("noise"),deband ? q : 0f);
+        GLES20.glUniform1f(uniform("smoothAmount"),reduceArtifacts ? .35f*q : 0f);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program,"frame"),0);
+        GLES20.glUniform1i(uniform("frame"),0);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
     }
     void close(Runnable done) {
@@ -267,6 +295,7 @@ final class LiteRenderer {
         }); else done.run();
     }
     private void cleanup() {
+        if (notificationThread != null) { notificationThread.quitSafely(); notificationThread = null; }
         if (fsr != null) { fsr.close(); fsr = null; }
         if(texture!=null){texture.setOnFrameAvailableListener(null);texture.release();texture=null;}
         if(input!=null){input.release();input=null;}
