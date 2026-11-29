@@ -88,7 +88,11 @@ final class LiteRenderer {
     private EGLSurface output = EGL14.EGL_NO_SURFACE;
     private SurfaceTexture texture;
     private Surface input;
-    private int tex, program;
+    private int tex, program, vertexBuffer;
+    private final boolean legacy;
+    private volatile String gpu = "initializing";
+    private volatile boolean bandActive, noiseActive, smoothingActive, sharpActive;
+    String activeFilters() { return "Scaler: " + (fsrActive ? "AMD FSR" : edgeActive ? "Edge-aware" : "Bilinear") + " · FSR: " + fsrStatus + "\nSharpen: " + (sharpActive ? "ON" : "OFF") + " · Deband: " + (bandActive ? "ON" : "OFF") + " · Dither: " + (noiseActive ? "ON" : "OFF") + " · Smooth: " + (smoothingActive ? "ON" : "OFF") + "\n" + gpu; }
     private final float[] matrix = new float[16];
     private final int[] size = new int[1];
     private final FloatBuffer vertices = ByteBuffer.allocateDirect(64)
@@ -134,7 +138,8 @@ final class LiteRenderer {
             "float flat=1.-smoothstep(.025,.09,span);c=mix(c,avg,smoothAmount*flat);" +
             "vec3 correction=clamp(detail,-(hi-lo)*.25,(hi-lo)*.25);" +
             "gl_FragColor=vec4(finishColor(c+strength*correction),1.);}";
-    LiteRenderer(android.content.Context app, Surface window, int sharpness) {
+    LiteRenderer(android.content.Context app, Surface window, int sharpness, boolean legacy) {
+        this.legacy = legacy;
         this.app = app.getApplicationContext(); this.window = window; sharpness(sharpness);
         vertices.put(new float[]{-1,-1,0,0, 1,-1,1,0, -1,1,0,1, 1,1,1,1}).position(0);
     }
@@ -161,7 +166,7 @@ final class LiteRenderer {
                 EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT,EGL14.EGL_RED_SIZE,8,
                 EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_NONE};
         EGLConfig[] configs = new EGLConfig[1];
-        if (EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, size, 0) && size[0] > 0)
+        if (!legacy && EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, size, 0) && size[0] > 0)
             context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
                     new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION,3,EGL14.EGL_NONE},0);
         if (context == EGL14.EGL_NO_CONTEXT) {
@@ -175,6 +180,7 @@ final class LiteRenderer {
         require(output != EGL14.EGL_NO_SURFACE, "EGL window");
         require(EGL14.eglMakeCurrent(display, output, output, context), "EGL current");
         EGL14.eglSwapInterval(display, 1);
+        gpu = GLES20.glGetString(GLES20.GL_RENDERER) + " · " + GLES20.glGetString(GLES20.GL_VERSION);
         int vs = shader(GLES20.GL_VERTEX_SHADER, VS), fs = shader(GLES20.GL_FRAGMENT_SHADER, FS);
         program = GLES20.glCreateProgram();
         GLES20.glAttachShader(program, vs); GLES20.glAttachShader(program, fs);
@@ -186,6 +192,10 @@ final class LiteRenderer {
         uvLocation=GLES20.glGetAttribLocation(program,"aUV");
         for(String name:new String[]{"transform","pixel","sourceSize","edgeScale","strength","sat","contrast","gamma","warmth","bandFilter","noise","smoothAmount","frame"})
             uniforms.put(name,GLES20.glGetUniformLocation(program,name));
+        GLES20.glGenBuffers(1,size,0); vertexBuffer = size[0];
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vertexBuffer);
+        vertices.position(0); GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER,64,vertices,GLES20.GL_STATIC_DRAW);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
         GLES20.glGenTextures(1,size,0); tex = size[0];
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR);
@@ -240,20 +250,21 @@ final class LiteRenderer {
         else if (fsrFailed) fsrStatus = "unavailable";
         else if (q == 0f) fsrStatus = "performance fallback";
         else fsrStatus = "waiting for compatible input";
-        if (fsrWanted && !fsrFailed && q > 0f && sourceWidth <= w && sourceHeight <= h) {
+        if (fsrWanted && legacy) fsrStatus = "unsupported in compatibility mode";
+        if (fsrWanted && !legacy && !fsrFailed && q > 0f && sourceWidth <= w && sourceHeight <= h) {
             try {
                 if (fsr == null) fsr = new FsrPass(app);
                 fsr.prepare(sourceWidth, sourceHeight, w, h);
                 renderSource(sourceWidth, sourceHeight, 0f, q);
                 fsr.finish(strength);
-                fsrActive = true; fsrStatus = "active";
+                fsrActive = true; fsrStatus = "active"; sharpActive = true;
             } catch (RuntimeException error) {
                 fsrFailed = true; fsrStatus = "unavailable";
                 android.util.Log.w("SFT-TV", "FSR unavailable; using lightweight scaler", error);
                 if (fsr != null) { fsr.close(); fsr = null; }
             } finally { GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0); }
         }
-        if (!fsrActive) renderSource(w,h,q,q);
+        if (!fsrActive) { if (fsrFailed) GLES20.glGetError(); renderSource(w,h,q,q); }
         require(EGL14.eglSwapBuffers(display,output),"EGL swap");
         presentedNs = System.nanoTime();
         presentedFrames++;
@@ -263,8 +274,9 @@ final class LiteRenderer {
     private void renderSource(int w, int h, float q, float bandQuality) {
         GLES20.glViewport(0,0,w,h); GLES20.glUseProgram(program);
         int pos=posLocation, uv=uvLocation;
-        vertices.position(0); GLES20.glVertexAttribPointer(pos,2,GLES20.GL_FLOAT,false,16,vertices);
-        vertices.position(2); GLES20.glVertexAttribPointer(uv,2,GLES20.GL_FLOAT,false,16,vertices);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vertexBuffer);
+        GLES20.glVertexAttribPointer(pos,2,GLES20.GL_FLOAT,false,16,0);
+        GLES20.glVertexAttribPointer(uv,2,GLES20.GL_FLOAT,false,16,8);
         GLES20.glEnableVertexAttribArray(pos); GLES20.glEnableVertexAttribArray(uv);
         GLES20.glUniformMatrix4fv(uniform("transform"),1,false,matrix,0);
         GLES20.glUniform2f(uniform("pixel"),1f/sourceWidth,1f/sourceHeight);
@@ -274,7 +286,11 @@ final class LiteRenderer {
         // if its transform does not describe a full-size, axis-aligned texture.
         boolean fullTexture = Math.abs(Math.abs(matrix[0])-1f)<.002f && Math.abs(Math.abs(matrix[5])-1f)<.002f
                 && Math.abs(matrix[1])<.002f && Math.abs(matrix[4])<.002f;
-        edgeActive = edgeScale && fullTexture && q > 0f;
+        edgeActive = (edgeScale || fsrWanted) && fullTexture && q > 0f;
+        bandActive = advancedDeband && bandQuality > 0f;
+        noiseActive = deband && q > 0f;
+        smoothingActive = reduceArtifacts && q > 0f;
+        sharpActive = strength*q > 0f;
         GLES20.glUniform1f(uniform("edgeScale"),edgeActive ? q : 0f);
         GLES20.glUniform1f(uniform("strength"),strength*q);
         GLES20.glUniform1f(uniform("sat"),saturation);
@@ -287,6 +303,9 @@ final class LiteRenderer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,tex);
         GLES20.glUniform1i(uniform("frame"),0);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
+        GLES20.glDisableVertexAttribArray(pos); GLES20.glDisableVertexAttribArray(uv);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,0);
+        int error=GLES20.glGetError(); if(error!=GLES20.GL_NO_ERROR) throw new IllegalStateException("Lite shader GL error 0x"+Integer.toHexString(error));
     }
     void close(Runnable done) {
         closed=true;

@@ -56,7 +56,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView picture;
     private LiteRenderer enhancement;
     private Surface enhancedInput;
-    private boolean enhance, releasingEnhancement;
+    private boolean enhance, releasingEnhancement, legacyRender, directFallback;
+    private String rendererError = "";
+    private TextView graphicsStatus;
     private Ui.Toggle enhanceToggle;
     private int sharpness, liteSaturation, liteContrast, liteGamma, liteWarmth;
     private int liteOutput;
@@ -382,10 +384,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
 
         section(body, "DISPLAY");
+        graphicsStatus = Ui.text(this, "", 13, Ui.INK, false);
+        graphicsStatus.setPadding(dp(12),dp(8),dp(12),dp(8)); body.addView(graphicsStatus);
+        actionRow(body, "Retry graphics engine", "Retry compatibility and Full HD rendering", v -> {
+            legacyRender = false; directFallback = false; rendererError = ""; enhance = true;
+            prefs.edit().putBoolean("lite_hd", true).apply(); enhanceToggle.set(true);
+            stopEngine(); releaseEnhancement(); startEngine();
+        });
         actionRow(body, "Output resolution", "Automatic, 720p or 1080p", v -> chooseLiteOutput());
         actionRow(body, "Graphics presets", "Natural, Balanced, Quality, Performance or AMD FSR", v -> chooseLitePreset());
         enhanceToggle = toggleRow(body, "Lite HD (experimental)", "GPU scaling and adaptive sharpening. Reconnects when changed.", enhance, value -> {
-            enhance = value; prefs.edit().putBoolean("lite_hd", value).apply();
+            enhance = value; legacyRender = false; directFallback = false; rendererError = ""; prefs.edit().putBoolean("lite_hd", value).apply();
             stopEngine(); releaseEnhancement(); startEngine();
         });
         liteAutoToggle = toggleRow(body, "Automatic performance", "Reduce sharpening when rendering repeatedly misses its frame budget", prefs.getBoolean("lite_auto_quality", true), value -> {
@@ -708,12 +717,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     private void startEngine() {
         if (!requested || !resumed || !surfaceReady || engine != null || retiringEngine != null || releasingEnhancement) return;
-        if (enhance && enhancedInput == null) {
+        if (enhance && !directFallback && enhancedInput == null) {
             if (enhancement == null) {
                 // Limit GPU work on 4K TVs; SurfaceFlinger scales the Full HD buffer.
                 int outputHeight = outputHeight();
                 picture.getHolder().setFixedSize(outputHeight * 16 / 9, outputHeight);
-                final LiteRenderer renderer = new LiteRenderer(this, picture.getHolder().getSurface(), sharpness);
+                final LiteRenderer renderer = new LiteRenderer(this, picture.getHolder().getSurface(), sharpness, legacyRender);
                 enhancement = renderer;
                 renderer.autoQuality(prefs.getBoolean("lite_auto_quality", true));
                 renderer.color(liteSaturation, liteContrast);
@@ -726,10 +735,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 renderer.start((input, error) -> handler.post(() -> {
                     if (enhancement != renderer) return;
                     if (error != null) {
-                        stopEngine(); enhance = false; releaseEnhancement();
-                        prefs.edit().putBoolean("lite_hd", false).apply();
-                        if (enhanceToggle != null) enhanceToggle.set(false);
-                        toast("Lite HD unavailable; using original video");
+                        stopEngine(); rendererError = error;
+                        if (!legacyRender) { legacyRender = true; toast("Trying compatible Full HD renderer"); }
+                        else { directFallback = true; toast("GPU filters unavailable; using TV scaling"); }
+                        releaseEnhancement();
                     } else enhancedInput = input;
                     startEngine();
                 }));
@@ -882,6 +891,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 hud.setVisibility(stats ? View.VISIBLE : View.GONE);
                 if (recorder != null) updateRecording();
                 if (!active) updateHome();   // a console status ages out after 4 s
+            }
+            if (graphicsStatus != null && drawerOpen()) {
+                String requestedMode = outputHeight() + "p requested · Lite HD " + (enhance ? "ON" : "OFF");
+                String actual = enhancement != null ? enhancement.diagnostics() + "\n" + enhancement.activeFilters() : directFallback ? "TV compositor scaling; GPU filters OFF" : "Original video / waiting";
+                graphicsStatus.setText(requestedMode + "\n" + actual + (rendererError.isEmpty() ? "" : "\nLast GPU error: " + rendererError));
             }
             if (drawerOpen()) showPadStatus();
             handler.postDelayed(this, 250);
@@ -1078,7 +1092,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             enhancement.sharpness(sharpness); enhancement.color(liteSaturation, liteContrast); enhancement.tone(liteGamma, liteWarmth);
             enhancement.autoQuality(true); enhancement.deband(extra); enhancement.reduceArtifacts(extra); enhancement.edgeScale(extra && !useFsr); enhancement.advancedDeband(extra); enhancement.fsr(useFsr);
         }
-        if (!enhance) {
+        if (!enhance || directFallback) {
+            legacyRender = false; directFallback = false; rendererError = "";
             enhance = true; enhanceToggle.set(true); prefs.edit().putBoolean("lite_hd", true).apply();
             stopEngine(); releaseEnhancement(); startEngine();
         }
