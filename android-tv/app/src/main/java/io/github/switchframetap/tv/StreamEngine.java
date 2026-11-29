@@ -55,6 +55,7 @@ final class StreamEngine {
     void start() { thread.start(); }
     void mute(boolean value) { muted = value; AudioPump a = audio; if (a != null) a.mute(value); }
     /** v0.7.16: every packet from now on also goes to this recording. */
+    void requestKeyframe() { keyWanted = true; }
     void record(Recorder r) { recorder = r; keyWanted = true; }
     /** v0.7.19: while recording, ask the console to keep one picture size (off: a new file when it changes). */
     void oneFileRecording(boolean value) { oneFile = value; if (recorder != null) keyWanted = true; }

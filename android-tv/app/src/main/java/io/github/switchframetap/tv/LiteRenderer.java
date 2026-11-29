@@ -28,18 +28,19 @@ final class LiteRenderer {
     private boolean failed;
     private volatile long presentedNs;
     long lastPresentedNs() { return presentedNs; }
+    long submittedFrames() { return presentedFrames; }
     private volatile float strength;
     private volatile float saturation = 1f, contrast = 1f;
     private volatile boolean deband, edgeScale;
     void edgeScale(boolean value) { edgeScale = value; }
     private volatile boolean reduceArtifacts;
-    private volatile boolean reduced;
+    private volatile boolean reduced, edgeActive;
     private volatile long presentedFrames;
     private volatile double renderMs;
     void color(int sat, int con) { saturation = Math.max(80, Math.min(120, sat))/100f; contrast = Math.max(85, Math.min(115, con))/100f; }
     void deband(boolean value) { deband = value; }
     void reduceArtifacts(boolean value) { reduceArtifacts = value; }
-    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, reduced ? "bilinear fallback" : "enhanced", presentedFrames); }
+    String diagnostics() { return String.format(java.util.Locale.ROOT, "Lite HD · %.1f ms submit · %s · %d frames", renderMs, reduced ? "bilinear fallback" : edgeActive ? "edge-aware" : "bilinear + filters", presentedFrames); }
     private volatile boolean autoQuality = true;
     private float quality = 1f;
     private long sampleStart;
@@ -188,7 +189,8 @@ final class LiteRenderer {
         // if its transform does not describe a full-size, axis-aligned texture.
         boolean fullTexture = Math.abs(Math.abs(matrix[0])-1f)<.002f && Math.abs(Math.abs(matrix[5])-1f)<.002f
                 && Math.abs(matrix[1])<.002f && Math.abs(matrix[4])<.002f;
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"edgeScale"),edgeScale && fullTexture ? q : 0f);
+        edgeActive = edgeScale && fullTexture && q > 0f;
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"edgeScale"),edgeActive ? q : 0f);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"strength"),strength*q);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"sat"),saturation);
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"contrast"),contrast);

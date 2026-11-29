@@ -94,6 +94,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private String consoleHead = "", consoleDetail = "";
     private long consoleAt;
     private long sampledNs, sampledFrames, sampledBytes, sampledReceived, sampledDecoded, sampledAudio;
+    private long sampledGpuFrames, lastRecoveryNs;
     private AudioManager audioManager;
     private boolean focusGranted;
     private AudioManager.OnAudioFocusChangeListener audioFocus;
@@ -730,6 +731,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         engine.oneFileRecording(prefs.getBoolean("one_file_recording", false));
         identity[0] = engine; sampledNs = System.nanoTime();
         sampledBytes = sampledFrames = sampledReceived = sampledDecoded = sampledAudio = 0;
+        sampledGpuFrames = enhancement == null ? 0 : enhancement.submittedFrames();
+        lastRecoveryNs = System.nanoTime();
         consoleReason = 0; consoleAt = 0;
         setMessage(""); engine.start(); updateHome();
         padSync();
@@ -800,12 +803,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 StreamStats s = engine.stats;
                 long now = System.nanoTime();
                 long shownAt = enhancement == null ? s.lastRenderedNs : enhancement.lastPresentedNs();
-                boolean active = s.lastRenderedNs > 0 && shownAt > 0 && now - shownAt < 1_500_000_000L;
+                boolean decoderLive = s.lastRenderedNs > 0 && now - s.lastRenderedNs < 1_000_000_000L;
+                boolean videoLive = s.lastVideoNs > 0 && now - s.lastVideoNs < 1_000_000_000L;
+                if (videoLive && !decoderLive && now - lastRecoveryNs > 3_000_000_000L) {
+                    engine.requestKeyframe(); lastRecoveryNs = now;
+                }
+                boolean active = decoderLive && shownAt > 0 && now - shownAt < 1_500_000_000L;
                 showVideo(active);
                 fitPicture();
                 double seconds = (now - sampledNs) / 1_000_000_000.0;
                 if (seconds >= 1) {
                     double fps = (s.rendered - sampledFrames) / seconds;
+                    long gpuFrames = enhancement == null ? 0 : enhancement.submittedFrames();
+                    double gpuFps = Math.max(0, gpuFrames - sampledGpuFrames) / seconds;
                     double mbps = (s.bytes - sampledBytes) * 8 / seconds / 1_000_000;
                     double rx = (s.received - sampledReceived) / seconds;
                     double decoded = (s.decoded - sampledDecoded) / seconds;
@@ -816,8 +826,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                             audioKb, s.audioPlayedFrames / 48.0, s.audioQueuedMs,
                             s.audioMuted ? "muted" : "active", s.audioBufferMs,
                             focusGranted ? "focus granted" : "no audio focus", s.decoderErrors, s.skipped,
-                            s.videoDropped, s.unmatchedPts, s.decoder + " · " + s.audio + (enhancement == null ? "" : "\n" + enhancement.diagnostics())));
-                    sampledNs = now; sampledFrames = s.rendered; sampledBytes = s.bytes;
+                            s.videoDropped, s.unmatchedPts, s.decoder + " · " + s.audio + (enhancement == null ? "" : "\n" + enhancement.diagnostics() + String.format(Locale.ROOT, " · %.1f GPU FPS", gpuFps))));
+                    sampledNs = now; sampledFrames = s.rendered; sampledBytes = s.bytes; sampledGpuFrames = gpuFrames;
                     sampledReceived = s.received; sampledDecoded = s.decoded; sampledAudio = s.audioBytes;
                 }
                 hud.setVisibility(stats ? View.VISIBLE : View.GONE);
