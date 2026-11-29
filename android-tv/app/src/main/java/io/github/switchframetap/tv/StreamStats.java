@@ -8,7 +8,8 @@ final class StreamStats {
     volatile double decoderMs, consoleMs, audioQueuedMs, networkJitterMs;
     volatile int videoQueueDepth, videoQueueCapacity;
     volatile long videoQueueLimitMs;
-    volatile double audioBufferMs;
+    volatile double audioBufferMs, networkFrameIntervalMs, presentationLeadMs;
+    volatile int networkPresentationProfile;
     volatile boolean audioMuted;
     volatile int width, height;
     volatile String decoder = "—", audio = "Waiting for audio", transport = "";

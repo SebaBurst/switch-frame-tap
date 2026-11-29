@@ -31,7 +31,7 @@ final class StreamEngine {
     private final boolean usb, stableAudio;
     private volatile int networkProfile = 1;
     private volatile VideoQueue currentQueue;
-    void networkProfile(int value) { networkProfile = value; VideoQueue q = currentQueue; if (q != null) q.networkProfile(value); }
+    void networkProfile(int value) { networkProfile = value; stats.networkPresentationProfile = usb ? 0 : value; VideoQueue q = currentQueue; if (q != null) q.networkProfile(value); }
     private final String address;
     private String rememberedAddress;
     private final Listener listener;
@@ -120,6 +120,7 @@ final class StreamEngine {
                     currentQueue = queue; queue.networkProfile(networkProfile);
                     long previousArrival = 0;
                     double meanInterval = 0, jitter = 0;
+                    stats.networkFrameIntervalMs = 0;
                     stats.networkJitterMs = 0; stats.videoQueueDepth = 0;
                     a = new AudioPump(stats, stableAudio); audio = a; a.mute(muted); a.start();
                     video = new VideoDecoder(surface, queue, stats, this::status); decoder = video; video.start();
@@ -159,8 +160,9 @@ final class StreamEngine {
                                     jitter += (Math.abs(interval - meanInterval) - jitter) / 16.0;
                                     meanInterval += (interval - meanInterval) / 16.0;
                                     stats.networkJitterMs = jitter;
+                                    stats.networkFrameIntervalMs = meanInterval;
                                     queue.tuneNetwork(jitter, meanInterval);
-                                } else { meanInterval = 0; jitter = 0; }
+                                } else { meanInterval = 0; jitter = 0; stats.networkFrameIntervalMs = 0; }
                             }
                             previousArrival = packet.receivedNs;
                             queue.offer(packet);

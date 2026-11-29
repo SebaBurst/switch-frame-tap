@@ -27,6 +27,7 @@ final class VideoDecoder implements AutoCloseable {
     private final Status status;
     private final Thread thread;
     private volatile boolean stopped;
+    private final FramePacer pacer = new FramePacer();
     private MediaCodec codec;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     private final Map<Long, Stamp> stamps = new LinkedHashMap<>();
@@ -84,7 +85,7 @@ final class VideoDecoder implements AutoCloseable {
                             // the references, so the decoder is flushed and kept. Recreating it
                             // took a TV long enough to overrun the queue again: one frame shown
                             // per keyframe, ~1 fps at 60 fps (30 fps kept up).
-                            codec.flush(); stamps.clear();
+                            codec.flush(); stamps.clear(); pacer.reset();
                             inputsSinceOutput = 0; lastOutputNs = System.nanoTime();
                         } else {
                             releaseCodec();
@@ -228,7 +229,12 @@ final class VideoDecoder implements AutoCloseable {
             boolean show = !stopped;
             // Present the newest decoded output immediately. A fixed 120 ms cutoff
             // could discard every frame on a TV during startup or in a deeper pipeline.
-            if (show) codec.releaseOutputBuffer(latest, System.nanoTime());
+            if (show) {
+                long now = System.nanoTime();
+                long target = pacer.next(now, stats.networkFrameIntervalMs, stats.networkPresentationProfile);
+                stats.presentationLeadMs = (target - now) / 1_000_000.0;
+                codec.releaseOutputBuffer(latest, target);
+            }
             else codec.releaseOutputBuffer(latest, false);
             if (show) {
                 stats.decoderMs = elapsed; stats.consoleMs = latestStamp == null ? 0 : latestStamp.ageUs / 1000.0;
@@ -237,7 +243,7 @@ final class VideoDecoder implements AutoCloseable {
         }
     }
     private void releaseCodec() {
-        MediaCodec old = codec; codec = null; stamps.clear();
+        MediaCodec old = codec; codec = null; stamps.clear(); pacer.reset(); stats.presentationLeadMs = 0;
         lastPts = ptsOriginNs = firstInputNs = lastOutputNs = 0; inputsSinceOutput = 0;
         if (old != null) {
             try { old.stop(); } catch (RuntimeException ignored) { }

@@ -64,6 +64,7 @@ tasks.register('compilePlaybackTest', JavaCompile) {
     source files('src/main/java/io/github/switchframetap/tv/SftProtocol.java',
                  'src/main/java/io/github/switchframetap/tv/VideoQueue.java',
                  'src/main/java/io/github/switchframetap/tv/VideoDecoder.java',
+                 'src/main/java/io/github/switchframetap/tv/FramePacer.java',
                  'src/main/java/io/github/switchframetap/tv/AudioPump.java',
                  'src/main/java/io/github/switchframetap/tv/StreamStats.java')
     classpath = files()
@@ -82,6 +83,7 @@ tasks.register('playbackTest', JavaExec) {
 tasks.register('compileNetworkTest', JavaCompile) {
     source = files('src/main/java/io/github/switchframetap/tv/SftProtocol.java',
                    'src/main/java/io/github/switchframetap/tv/TcpTransport.java',
+                   'src/main/java/io/github/switchframetap/tv/FramePacer.java',
                    'src/main/java/io/github/switchframetap/tv/VideoQueue.java',
                    'src/test/java/io/github/switchframetap/tv/NetworkTest.java')
     classpath = files()

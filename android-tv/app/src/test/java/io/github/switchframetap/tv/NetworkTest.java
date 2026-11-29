@@ -82,6 +82,14 @@ public final class NetworkTest {
         for(int i=0;i<80;i++) network.tuneNetwork(40,16.67);
         check(network.toleranceMs()>=140 && network.toleranceMs()<=240 && network.capacity()<=16,"smooth bounds");
         usb.networkProfile(2); check(usb.capacity()==6,"USB profile ignored");
-        System.out.println("PASS: network burst tolerance, adaptive bounds, profiles and repeated IDR recovery");
+        FramePacer pacer = new FramePacer();
+        long start = 1_000_000_000L;
+        check(pacer.next(start,16.67,2)==start,"first frame immediate");
+        long next=pacer.next(start+5_000_000L,16.67,2);
+        check(next>start+5_000_000L && next<=start+25_000_000L,"bounded smoothing");
+        check(pacer.next(start+100_000_000L,16.67,2)==start+100_000_000L,"reanchor after stall");
+        check(pacer.next(start+101_000_000L,16.67,0)==start+101_000_000L,"low latency unchanged");
+        check(pacer.next(start+102_000_000L,33.33,2)==start+102_000_000L,"reset on profile change");
+        System.out.println("PASS: network burst tolerance, adaptive bounds, profiles, IDR recovery and pacing");
     }
 }
